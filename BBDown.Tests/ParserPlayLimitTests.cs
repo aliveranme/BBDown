@@ -40,6 +40,35 @@ public class ParserPlayLimitTests
         using var doc = JsonDocument.Parse(json);
         var ex = Assert.Throws<InvalidOperationException>(() => Parser.ThrowIfPlayLimited(doc.RootElement));
         Assert.Contains("play_detail=PLAY_PREVIEW", ex.Message);
+        // 试看区别于完全不可播：提示要指向"登录/大会员"这条可执行路径
+        Assert.Contains("试看", ex.Message);
+        Assert.DoesNotContain("完全不可播放", ex.Message);
+    }
+
+    [Fact]
+    public void ThrowIfPlayLimited_PlayNone_Throws()
+    {
+        const string json = """{"code":0,"result":{"play_check":{"limit_play_reason":"","play_detail":"PLAY_NONE"}}}""";
+        using var doc = JsonDocument.Parse(json);
+        var ex = Assert.Throws<InvalidOperationException>(() => Parser.ThrowIfPlayLimited(doc.RootElement));
+        Assert.Contains("play_detail=PLAY_NONE", ex.Message);
+        Assert.Contains("完全不可播放", ex.Message);
+    }
+
+    // play_video_type 是同一判定的另一个载体（取小写短词 whole/preview/none），
+    // 部分响应只给这个字段。yt-dlp 对 (play_detail, play_video_type) 取 any 匹配。
+    [Theory]
+    [InlineData("whole", false)]
+    [InlineData("preview", true)]
+    [InlineData("none", true)]
+    public void ThrowIfPlayLimited_PlayVideoType_FallbackWhenDetailMissing(string playVideoType, bool shouldThrow)
+    {
+        var json = """{"code":0,"result":{"play_check":{},"play_video_type":"TYPE"}}"""
+            .Replace("TYPE", playVideoType);
+        using var doc = JsonDocument.Parse(json);
+        var ex = Record.Exception(() => Parser.ThrowIfPlayLimited(doc.RootElement));
+        if (shouldThrow) Assert.IsType<InvalidOperationException>(ex);
+        else Assert.Null(ex);
     }
 
     // TV 接口（playurltv / x/tv/playurl）顶层 result 是历史遗留字符串（线上实测 "suee"），

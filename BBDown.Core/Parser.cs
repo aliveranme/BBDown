@@ -869,6 +869,45 @@ public static partial class Parser
         return sb.ToString().Trim();
     }
 
+    /// <summary>
+    /// play_detail / play_video_type 表达的"当前身份能拿到多少内容"。与
+    /// <c>limit_play_reason</c>（限制原因）是两个正交维度：前者是结果，后者是缘由。
+    /// </summary>
+    private enum PlayScope
+    {
+        Unknown,
+        /// <summary>整片可播——正常响应，不得当成限制。</summary>
+        Whole,
+        /// <summary>只下发试看片段（未登录 / 非大会员）。</summary>
+        Preview,
+        /// <summary>对当前账号完全不可播放（下架、区域、未登录且无试看）。</summary>
+        None
+    }
+
+    /// <summary>
+    /// 归一化 play_detail 取值。<c>play_video_type</c> 用同一套语义但取小写短词
+    /// （preview/whole/none），故两种写法都接受。
+    /// </summary>
+    private static PlayScope ClassifyPlayScope(string detail) => detail.ToUpperInvariant() switch
+    {
+        "PLAY_WHOLE" or "WHOLE" => PlayScope.Whole,
+        "PLAY_PREVIEW" or "PREVIEW" => PlayScope.Preview,
+        "PLAY_NONE" or "NONE" => PlayScope.None,
+        _ => PlayScope.Unknown
+    };
+
+    /// <summary>
+    /// 取本次响应的播放范围。play_detail 与 play_video_type 是同一判定的两个载体，
+    /// 部分响应只给后者，缺失时回退读取（yt-dlp 对两者取 any 匹配，同口径）。
+    /// </summary>
+    private static string ResolvePlayScopeValue(JsonElement playCheck, JsonElement result)
+    {
+        var detail = playCheck.GetValueAsStringSafe("play_detail");
+        return string.IsNullOrWhiteSpace(detail)
+            ? result.GetValueAsStringSafe("play_video_type")
+            : detail;
+    }
+
     internal static void ThrowIfPlayLimited(JsonElement root)
     {
         if (root.ValueKind != JsonValueKind.Object)
@@ -889,14 +928,20 @@ public static partial class Parser
             return;
 
         var reason = playCheck.GetValueAsStringSafe("limit_play_reason");
-        var detail = playCheck.GetValueAsStringSafe("play_detail");
-        // play_detail 是"当前身份能拿到多少内容"的枚举：PLAY_WHOLE 整片可播、
-        // PLAY_PREVIEW 仅试看、PLAY_NONE 完全不可播（与 yt-dlp 同口径，它只在
-        // PREVIEW 时告警）。PLAY_WHOLE 往往伴随空的 limit_play_reason 单独出现，
+        var detail = ResolvePlayScopeValue(playCheck, result);
+        var scope = ClassifyPlayScope(detail);
+
+        // PLAY_WHOLE 往往伴随空的 limit_play_reason 单独出现，语义是"整片可播"。
         // 旧的"任一字段非空即拒绝"会把正常可播响应判成限制——线上实测即
-        // limit_play_reason=(空) + play_detail=PLAY_WHOLE。
-        bool wholePlayable = detail.Equals("PLAY_WHOLE", StringComparison.OrdinalIgnoreCase);
-        if (string.IsNullOrWhiteSpace(reason) && (string.IsNullOrWhiteSpace(detail) || wholePlayable))
+        // limit_play_reason=(空) + play_detail=PLAY_WHOLE。正常响应不打用户可见
+        // 日志（每条可播番剧都打一行会淹没有用输出），走 Debug 便于排障。
+        if (scope == PlayScope.Whole)
+        {
+            Logger.LogDebug("play_check: 整片可播（play_detail={0}）", detail);
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(reason) && string.IsNullOrWhiteSpace(detail))
             return;
 
         var message = reason switch
@@ -905,11 +950,16 @@ public static partial class Parser
             "PAY_LIMIT" => "当前番剧/视频存在付费限制，接口返回不可播放",
             "VIP_LIMIT" => "当前番剧/视频需要大会员权限，接口返回不可播放",
             "TIME_LOCK" => "当前番剧/视频尚未到可播放时间，接口返回不可播放",
-            // reason 常为空、只有 play_detail 时走这里：把"仅试看"从通用文案里分出来，
-            // 否则用户看到的只是一句笼统的"存在播放限制"，无从判断该登录还是该开会员。
-            _ when detail.Equals("PLAY_PREVIEW", StringComparison.OrdinalIgnoreCase)
-                => "当前番剧/视频仅提供试看片段（未登录或非大会员），接口返回不可完整播放",
-            _ => "当前番剧/视频存在播放限制，接口返回不可播放"
+            // reason 常为空、只有 play_detail 时走这里。按 play_detail 分档给出可执行
+            // 提示——笼统的"存在播放限制"让用户无从判断该登录还是该开会员。
+            _ => scope switch
+            {
+                PlayScope.Preview => "当前番剧/视频仅提供试看片段，接口不返回完整内容："
+                                     + "请登录（Cookie / --use-tv-api 等凭据）并在需要时开通大会员",
+                PlayScope.None => "当前番剧/视频对当前账号完全不可播放："
+                                  + "可能未登录、非大会员，或该内容已下架/受地区限制",
+                _ => "当前番剧/视频存在播放限制，接口返回不可播放"
+            }
         };
 
         throw new InvalidOperationException($"{message} (limit_play_reason={SanitizeServerText(reason)}, play_detail={SanitizeServerText(detail)})");

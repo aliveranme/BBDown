@@ -2,6 +2,18 @@
 
 本文件遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 规范，版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [Unreleased]
+
+### 修复
+
+- **番剧/视频被误判为"存在播放限制、接口返回不可播放"**：`play_check.play_detail` 是"当前身份能拿到多少内容"的枚举（`PLAY_WHOLE` 整片可播 / `PLAY_PREVIEW` 仅试看 / `PLAY_NONE` 不可播），与记录限制原因的 `limit_play_reason` 是两个正交维度。旧判据"任一字段非空即拒绝"把 `limit_play_reason=""` + `play_detail=PLAY_WHOLE` 的正常可播响应判成限制（线上实测），令所有正常番剧在解析第一步即失败。现按 `play_detail` 分档：`PLAY_WHOLE` 放行（与 yt-dlp 同口径，它只在 `PLAY_PREVIEW` 时告警）；`limit_play_reason` 非空时既有拒绝行为不变。
+- **试看与完全不可播的提示不再混为一句笼统文案**：`limit_play_reason` 为空时按 `play_detail` 给出可执行指引——`PLAY_PREVIEW` 提示"仅提供试看片段，请登录并在需要时开通大会员"，`PLAY_NONE` 提示"对当前账号完全不可播放，可能未登录/非大会员/已下架或受地区限制"。
+- **`play_video_type` 作为同一判定的备用载体**：部分响应只在 `result.play_video_type` 给出 `whole`/`preview`/`none` 而不填 `play_detail`，现缺失时回退读取该字段（yt-dlp 对两者取 any 匹配，同口径）。
+
+### 工程与验证
+
+- 新增回归测试：`PLAY_WHOLE`（含小写与缺失 `limit_play_reason`）放行、`PLAY_PREVIEW` 与 `PLAY_NONE` 拒绝且提示文案可区分、`play_video_type` 三值回退矩阵。
+
 ## [1.7.9] - 2026-11-15
 
 ### 修复
