@@ -2,6 +2,12 @@
 
 本文件遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 规范，版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [Unreleased]
+
+### 修复
+
+- **番剧分P时长恒为 0**：番剧解析器把 `Page.dur` 硬编码为 `0`，导致 `P1: [cid] [标题] [00m00s]` 的时长列始终是零；同一字段还流入充电试看片段的交叉校验与码率估算，使 `UpowerGuard` 对番剧永久失效（`declaredDurationSec > 0` 短路）。现在从 season 接口的 `episodes[].duration` 读取并换算为秒——该字段是**毫秒**（实测 `ep32374` 为 `304458`，即 5 分 4 秒），与普通稿件 view 接口、课程接口的秒口径不同。国内版 `BangumiInfoFetcher` 与国际版 `IntlBangumiInfoFetcher` 同步修正；字段缺失时仍回落为 0。
+
 ## [1.7.9] - 2026-11-15
 
 ### 修复

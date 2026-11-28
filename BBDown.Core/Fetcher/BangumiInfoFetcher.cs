@@ -96,7 +96,10 @@ public class BangumiInfoFetcher : IFetcher
                 cid = page.GetValueAsStringSafe("cid"),
                 epid = pageId,
                 title = _title,
-                dur = 0,
+                // 番剧 season 接口的 episodes[].duration 是毫秒（实测 ep32374 = 304458ms = 5 分 4 秒），
+                // 与 Page.dur 的秒语义不同（普通稿件 view 接口、课程接口都是秒）。
+                // 原先硬编码 0 会让分P列表恒显示 00m00s，且试看片段交叉校验对番剧永久失效。
+                dur = page.GetInt32Safe("duration") / 1000,
                 res = res,
                 pubTime = page.GetInt64Safe("pub_time"),
             };
