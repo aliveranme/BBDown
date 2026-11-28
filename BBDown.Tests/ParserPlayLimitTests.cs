@@ -20,6 +20,28 @@ public class ParserPlayLimitTests
         Assert.Contains("play_detail=PLAY_NONE", ex.Message);
     }
 
+    // 线上实测：正常可播的番剧响应会给出 limit_play_reason="" + play_detail=PLAY_WHOLE，
+    // 语义是"整片可播"（yt-dlp 同口径，只在 PLAY_PREVIEW 时告警）。把 PLAY_WHOLE
+    // 当成播放限制会让所有正常番剧在解析第一步就失败。
+    [Theory]
+    [InlineData("""{"code":0,"result":{"play_check":{"limit_play_reason":"","play_detail":"PLAY_WHOLE"}}}""")]
+    [InlineData("""{"code":0,"result":{"play_check":{"play_detail":"PLAY_WHOLE"}}}""")]
+    [InlineData("""{"code":0,"result":{"play_check":{"limit_play_reason":"","play_detail":"play_whole"}}}""")]
+    public void ThrowIfPlayLimited_WholePlayable_DoesNotThrow(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        Parser.ThrowIfPlayLimited(doc.RootElement); // 整片可播，不应抛异常
+    }
+
+    [Fact]
+    public void ThrowIfPlayLimited_PreviewOnly_Throws()
+    {
+        const string json = """{"code":0,"result":{"play_check":{"limit_play_reason":"","play_detail":"PLAY_PREVIEW"}}}""";
+        using var doc = JsonDocument.Parse(json);
+        var ex = Assert.Throws<InvalidOperationException>(() => Parser.ThrowIfPlayLimited(doc.RootElement));
+        Assert.Contains("play_detail=PLAY_PREVIEW", ex.Message);
+    }
+
     // TV 接口（playurltv / x/tv/playurl）顶层 result 是历史遗留字符串（线上实测 "suee"），
     // 非对象 result 下根本没有 play_check 可言：必须原样放行，不能让 TryGetProperty
     // 在非对象元素上抛 JsonElementHasWrongType（曾致 TV 模式番剧/电影下载全量失败）。

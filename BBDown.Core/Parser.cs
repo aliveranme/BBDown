@@ -890,7 +890,13 @@ public static partial class Parser
 
         var reason = playCheck.GetValueAsStringSafe("limit_play_reason");
         var detail = playCheck.GetValueAsStringSafe("play_detail");
-        if (string.IsNullOrWhiteSpace(reason) && string.IsNullOrWhiteSpace(detail))
+        // play_detail 是"当前身份能拿到多少内容"的枚举：PLAY_WHOLE 整片可播、
+        // PLAY_PREVIEW 仅试看、PLAY_NONE 完全不可播（与 yt-dlp 同口径，它只在
+        // PREVIEW 时告警）。PLAY_WHOLE 往往伴随空的 limit_play_reason 单独出现，
+        // 旧的"任一字段非空即拒绝"会把正常可播响应判成限制——线上实测即
+        // limit_play_reason=(空) + play_detail=PLAY_WHOLE。
+        bool wholePlayable = detail.Equals("PLAY_WHOLE", StringComparison.OrdinalIgnoreCase);
+        if (string.IsNullOrWhiteSpace(reason) && (string.IsNullOrWhiteSpace(detail) || wholePlayable))
             return;
 
         var message = reason switch
@@ -899,6 +905,10 @@ public static partial class Parser
             "PAY_LIMIT" => "当前番剧/视频存在付费限制，接口返回不可播放",
             "VIP_LIMIT" => "当前番剧/视频需要大会员权限，接口返回不可播放",
             "TIME_LOCK" => "当前番剧/视频尚未到可播放时间，接口返回不可播放",
+            // reason 常为空、只有 play_detail 时走这里：把"仅试看"从通用文案里分出来，
+            // 否则用户看到的只是一句笼统的"存在播放限制"，无从判断该登录还是该开会员。
+            _ when detail.Equals("PLAY_PREVIEW", StringComparison.OrdinalIgnoreCase)
+                => "当前番剧/视频仅提供试看片段（未登录或非大会员），接口返回不可完整播放",
             _ => "当前番剧/视频存在播放限制，接口返回不可播放"
         };
 
