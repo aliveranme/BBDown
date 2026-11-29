@@ -64,7 +64,6 @@ internal sealed class DownloadFinalizer
     public async Task<MuxOutcome> RunAsync(
         DownloadFinalizationRequest request, CancellationToken cancellationToken = default)
     {
-        cancellationToken.ThrowIfCancellationRequested();
         if (request.FastSkipChecked && File.Exists(request.SavePath) && new FileInfo(request.SavePath).Length != 0)
         {
             _log($"{request.SavePath}已存在, 跳过下载...");
@@ -89,6 +88,7 @@ internal sealed class DownloadFinalizer
         string? muxingPath = request.SavePath + $".muxing-{Guid.NewGuid():N}.mp4";
         try
         {
+            cancellationToken.ThrowIfCancellationRequested();
             int code = await _mux(request, muxingPath, cancellationToken);
             bool hasValidOutput = code == 0 && File.Exists(muxingPath) && new FileInfo(muxingPath).Length > 0;
             cancellationToken.ThrowIfCancellationRequested();
@@ -96,6 +96,7 @@ internal sealed class DownloadFinalizer
 
             File.Move(muxingPath, request.SavePath, true);
             muxingPath = null;
+            _log("清理临时文件...");
         }
         finally
         {
@@ -104,11 +105,12 @@ internal sealed class DownloadFinalizer
                 try { if (File.Exists(muxingPath)) File.Delete(muxingPath); }
                 catch (Exception ex) when (ExceptionPolicies.IsBestEffortFailure(ex)) { }
             }
+
+            // 内置下载器按长度复用已完成的工作轨道，这里的路径不包含所选清晰度。
+            // 失败时也清理轨道，防止重跑时把旧轨道当作同长度的新轨道。
+            CleanupDownloadedTracks(request);
         }
 
-        // 发布完成后才清理轨道。混流失败或取消时保留输入供重试。
-        _log("清理临时文件...");
-        CleanupDownloadedTracks(request);
         return MuxOutcome.Succeeded;
     }
 

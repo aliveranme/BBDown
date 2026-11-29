@@ -11,7 +11,7 @@ public sealed class DownloadFinalizerTests : IDisposable
     [InlineData(1, "partial")]
     [InlineData(0, null)]
     [InlineData(0, "")]
-    public async Task FailedMux_PreservesExistingOutputAndInputs(int exitCode, string? muxedContent)
+    public async Task FailedMux_PreservesExistingOutputAndCleansInputs(int exitCode, string? muxedContent)
     {
         var request = CreateRequest() with { FastSkipChecked = false };
         File.WriteAllText(request.SavePath, "existing output");
@@ -24,12 +24,28 @@ public sealed class DownloadFinalizerTests : IDisposable
         Assert.Equal(MuxOutcome.Failed, await finalizer.RunAsync(request));
 
         Assert.Equal("existing output", File.ReadAllText(request.SavePath));
-        AssertInputsPreserved(request);
+        Assert.False(Directory.Exists(ResolveWorkPath(request.Page.aid)));
         AssertNoMuxingFiles();
     }
 
     [Fact]
-    public async Task CancelledMux_DiscardsCandidateAndPreservesExistingOutputAndInputs()
+    public async Task CancellationBeforeMux_CleansInputsWithoutStartingMux()
+    {
+        var request = CreateRequest();
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+        var finalizer = new DownloadFinalizer(
+            (_, _, _) => throw new InvalidOperationException("mux should not start"), ResolveWorkPath, _ => { });
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => finalizer.RunAsync(request, cancellation.Token));
+
+        Assert.False(File.Exists(request.SavePath));
+        Assert.False(Directory.Exists(ResolveWorkPath(request.Page.aid)));
+        AssertNoMuxingFiles();
+    }
+
+    [Fact]
+    public async Task CancelledMux_DiscardsCandidateAndPreservesExistingOutput()
     {
         var request = CreateRequest() with { FastSkipChecked = false };
         File.WriteAllText(request.SavePath, "existing output");
@@ -44,31 +60,22 @@ public sealed class DownloadFinalizerTests : IDisposable
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => finalizer.RunAsync(request, cancellation.Token));
 
         Assert.Equal("existing output", File.ReadAllText(request.SavePath));
-        AssertInputsPreserved(request);
+        Assert.False(Directory.Exists(ResolveWorkPath(request.Page.aid)));
         AssertNoMuxingFiles();
     }
 
     [Fact]
-    public async Task MuxRetry_ReusesInputsAndCleansThemAfterCommit()
+    public async Task MuxThrows_CleansInputsAndUnpublishedCandidate()
     {
         var request = CreateRequest();
-        int attempts = 0;
-        var finalizer = new DownloadFinalizer((muxRequest, outputPath, _) =>
+        var finalizer = new DownloadFinalizer((_, outputPath, _) =>
         {
-            AssertInputsPreserved(muxRequest);
-            File.WriteAllText(outputPath, "muxed output");
-            if (++attempts == 1) throw new IOException("transient mux failure");
-            return Task.FromResult(0);
+            File.WriteAllText(outputPath, "unpublished output");
+            throw new IOException("mux failure");
         }, ResolveWorkPath, _ => { });
 
         await Assert.ThrowsAsync<IOException>(() => finalizer.RunAsync(request));
         Assert.False(File.Exists(request.SavePath));
-        AssertNoMuxingFiles();
-
-        Assert.Equal(MuxOutcome.Succeeded, await finalizer.RunAsync(request));
-
-        Assert.Equal(2, attempts);
-        Assert.Equal("muxed output", File.ReadAllText(request.SavePath));
         Assert.False(Directory.Exists(ResolveWorkPath(request.Page.aid)));
         AssertNoMuxingFiles();
     }
@@ -134,15 +141,6 @@ public sealed class DownloadFinalizerTests : IDisposable
         var fullPath = ResolveWorkPath(path);
         File.WriteAllText(fullPath, "input");
         return fullPath;
-    }
-
-    private static void AssertInputsPreserved(DownloadFinalizationRequest request)
-    {
-        Assert.Equal("input", File.ReadAllText(request.VideoPath));
-        Assert.Equal("input", File.ReadAllText(request.AudioPath));
-        Assert.Equal("input", File.ReadAllText(request.CoverPath));
-        Assert.Equal("input", File.ReadAllText(Assert.Single(request.SubtitleInfo).path));
-        Assert.Equal("input", File.ReadAllText(Assert.Single(request.AudioMaterial).path));
     }
 
     private void AssertNoMuxingFiles() => Assert.Empty(_workDir.GetFiles("*.muxing-*"));
