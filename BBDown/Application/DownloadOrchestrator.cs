@@ -121,7 +121,10 @@ internal sealed class DownloadOrchestrator
             bangumi && !job.VideoInfo.IsBangumiEnd);
 
         var failedPages = new List<int>();
-        var archiveTracker = new ArchiveTracker(pagesInfo.Select(page => page.aid));
+        // 归档按整个稿件计数，分 P 筛选只决定本次处理的页面。
+        var archiveTracker = job.Options.SaveArchivesToFile && !job.Options.OnlyShowInfo
+            ? new ArchiveTracker(job.VideoInfo.PagesInfo.Select(page => page.aid))
+            : null;
         int pageOrdinal = 0;
         foreach (Page page in pagesInfo)
         {
@@ -134,7 +137,7 @@ internal sealed class DownloadOrchestrator
             }
 
             _log($"开始解析P{page.index}: {page.aid}... ({pageOrdinal} of {pagesInfo.Count})");
-            if (job.Options.SaveArchivesToFile && await _checkArchived(page.aid, cancellationToken))
+            if (archiveTracker is not null && await _checkArchived(page.aid, cancellationToken))
             {
                 _log($"aid: {page.aid}已下载过, 跳过下载...");
                 archiveTracker.OnSkipped(page.aid);
@@ -157,7 +160,7 @@ internal sealed class DownloadOrchestrator
                 continue;
             }
 
-            if (job.Options.SaveArchivesToFile && archiveTracker.OnProcessed(page.aid, succeeded))
+            if (archiveTracker?.OnProcessed(page.aid, succeeded) == true)
             {
                 await _saveArchived(page.aid, cancellationToken);
             }
