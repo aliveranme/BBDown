@@ -89,6 +89,8 @@ BBDown serve -l http://0.0.0.0:23333 --max-concurrent 5 --serve-token "secret_to
 
 任务历史以 UTF-8 写入临时文件，刷新到磁盘后原子替换 `bbdown-tasks.json`。写入或替换失败时，服务会记录日志并尝试清理临时文件。
 
+同一进程中，共享同一稿件工作目录的下载任务会按顺序使用临时文件；不同工作目录的任务仍可并行。
+
 - **错误状态码**：
   - `400 Bad Request`：请求体不是合法 JSON。
   - `401 Unauthorized`：缺少或错误的 `X-Serve-Token`。

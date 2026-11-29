@@ -35,7 +35,7 @@ BBDown 支持直接传入各类合集与播单链接：
 ### 2.1 历史防重归档 (`--save-archives-to-file`)
 在长期批量或定时增量下载时，开启 `--save-archives-to-file` 会在程序目录下自动生成并维护 `BBDown.archives` 记录文件：
 - **自动记录**：稿件的全部分 P 都处理成功后记录其 `aid`。仅解析模式（`-I`）照常展示结果。
-- **自动跳过**：后续再次运行同类命令时，只要 `aid` 已存在于记录文件中，程序会直接跳过下载，避免重复拉取。
+- **自动跳过**：程序按块查找完整的 `aid` 条目，找到后跳过下载。
 
 ```bash
 BBDown --save-archives-to-file -p 1-50 "https://space.bilibili.com/163637592"

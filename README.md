@@ -73,7 +73,7 @@ BBDown --help
 | `-t` | `--use-tv-api` | 使用 TV 端解析模式 |
 | `-a` | `--use-app-api` | 使用 APP 端解析模式 |
 | `-I` | `--only-show-info` | 仅解析而不下载 |
-| `-i` | `--interactive` | 交互式选择清晰度；FLV 下载重试沿用已选档位 |
+| `-i` | `--interactive` | 交互式选择清晰度和轨道，下载重试沿用所选项 |
 | `-d` | `--download-danmaku` | 下载弹幕 |
 | `-e` | `--encoding-priority` | 编码优先级（如 `hevc,av1,avc`） |
 | `-q` | `--dfn-priority` | 画质优先级 |

@@ -48,7 +48,7 @@ BBDown [选项] <URL或标识符>
 | | `--tv-host` | `string ("api.snm0516.aisee.tv")` | 自定义 TV 端接口请求 Host |
 | | `--area` | `string ("")` | 使用 BiliPlus 时必选，指定区域（`hk` / `tw` / `th`） |
 | `-I` | `--only-show-info` | `bool (false)` | 仅解析并展示媒体流与分 P 信息，不下载 |
-| `-i` | `--interactive` | `bool (false)` | 用菜单挑选清晰度与音视频流；FLV 下载重试沿用已选档位 |
+| `-i` | `--interactive` | `bool (false)` | 用菜单挑选清晰度与音视频流，重试沿用所选项 |
 | | `--show-all` | `bool (false)` | 展示所有分 P 标题与元数据 |
 | | `--hide-streams` | `bool (false)` | 控制台隐藏可用音视频流详情列表 |
 | `-p` | `--select-page` | `string ("")` | 分 P 选择表达式（如 `1,3,5-10,ALL,LAST`） |
