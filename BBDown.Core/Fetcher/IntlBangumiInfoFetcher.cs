@@ -113,9 +113,7 @@ public partial class IntlBangumiInfoFetcher : IFetcher
                 cid = page.GetValueAsStringSafe("cid"),
                 epid = pageId,
                 title = _title,
-                // 国际版 season 接口的 episodes[].duration 同为毫秒（与国内版 app 口径一致），
-                // Page.dur 语义为秒。原先硬编码 0 会让分P列表恒显示 00m00s。
-                dur = page.GetInt32Safe("duration") / 1000,
+                dur = 0,
                 res = res,
                 pubTime = page.GetInt64Safe("pub_time"),
             };

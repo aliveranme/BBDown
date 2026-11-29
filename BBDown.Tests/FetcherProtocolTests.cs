@@ -45,6 +45,23 @@ public class FetcherProtocolTests
     }
 
     [Fact]
+    public async Task Bangumi_MainEpisodes_ConvertDurationAndHandleUnavailableValues()
+    {
+        using var server = new FakeBilibiliApiServer();
+        server.Register("/pgc/view/web/season", """
+            {"code":0,"result":{"title":"Season","episodes":[
+            {"id":7,"aid":11,"cid":21,"title":"Episode 1","duration":304458},
+            {"id":8,"aid":12,"cid":22,"title":"Episode 2"},
+            {"id":9,"aid":13,"cid":23,"title":"Episode 3","duration":-1000},
+            {"id":10,"aid":14,"cid":24,"title":"Episode 4","duration":"unknown"}]}}
+            """);
+
+        var info = await new BangumiInfoFetcher(new FixtureApiTransport(server)).FetchAsync("ep:7");
+
+        Assert.Equal([304, 0, 0, 0], info.PagesInfo.Select(p => p.dur));
+    }
+
+    [Fact]
     public async Task Bangumi_RequestedPreviewInSection_IsSelectedAndOtherPreviewsAreExcluded()
     {
         using var server = new FakeBilibiliApiServer();
@@ -59,7 +76,6 @@ public class FetcherProtocolTests
         Assert.Equal("Season[Extras]", info.Title);
         Assert.Equal("1", info.Index);
         Assert.Equal(["7", "9"], info.PagesInfo.Select(p => p.epid));
-        // season 接口的 episodes[].duration 是毫秒，Page.dur 语义是秒
         Assert.Equal([49, 62], info.PagesInfo.Select(p => p.dur));
         Assert.True(info.IsBangumi);
         Assert.Equal("7", FakeBilibiliApiServer.GetQueryValue(Assert.Single(server.Requests).Query, "ep_id"));

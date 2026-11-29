@@ -144,6 +144,8 @@ BBDown 会在开始下载前识别这种情况并中止，避免产出一个被�
 
 登录一个已为该 UP 主充电的账号（`BBDown login`）即可正常下载完整视频，不需要额外参数。
 
+番剧播放接口给出限制原因时，BBDown 会按该原因中止。接口明确标记为仅试看或不可播放时，也会中止。具体提示见[播放限制排查](docs/wiki/FAQ-and-Troubleshooting.md#q8-提示-存在播放限制接口返回不可播放但我账号有大会员网页也能正常播放)。
+
 ### 子命令
 
 | 命令 | 说明 |
@@ -190,6 +192,8 @@ BBDown -t "https://www.bilibili.com/video/BV1qt4y1X7TW"
 ```bash
 BBDown --show-all "https://www.bilibili.com/video/BV1Y7411d7Ys"
 ```
+
+国内番剧的分 P 列表会显示接口提供的剧集时长，时长不可用时显示 `00m00s`。
 
 选择分 P 下载：
 ```bash

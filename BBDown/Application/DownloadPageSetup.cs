@@ -13,15 +13,17 @@ namespace BBDown;
 
 internal partial class Program
 {
-    private static (bool ShouldContinue, string Title) ApplyPreviewPolicy(
+    internal static (bool ShouldContinue, string Title) ApplyPreviewPolicy(
         VInfo videoInfo,
         Page page,
         ParsedResult parsedResult,
         MyOption options,
         string title)
     {
+        // 番剧 season 时长用于展示和估算。充电试看校验沿用原有判定，课程仍参与时长比较。
+        int declaredDuration = videoInfo.IsBangumi && !videoInfo.IsCheese ? 0 : page.dur;
         var previewVerdict = UpowerGuard.Inspect(
-            videoInfo.IsUpowerExclusive, videoInfo.IsUpowerPlay, page.dur, parsedResult.ActualDurationSec);
+            videoInfo.IsUpowerExclusive, videoInfo.IsUpowerPlay, declaredDuration, parsedResult.ActualDurationSec);
         if (!previewVerdict.IsPreview) return (true, title);
 
         Logger.LogWarn("========================================");

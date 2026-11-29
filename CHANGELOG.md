@@ -6,7 +6,14 @@
 
 ### 修复
 
-- **番剧分P时长恒为 0**：番剧解析器把 `Page.dur` 硬编码为 `0`，导致 `P1: [cid] [标题] [00m00s]` 的时长列始终是零；同一字段还流入充电试看片段的交叉校验与码率估算，使 `UpowerGuard` 对番剧永久失效（`declaredDurationSec > 0` 短路）。现在从 season 接口的 `episodes[].duration` 读取并换算为秒——该字段是**毫秒**（实测 `ep32374` 为 `304458`，即 5 分 4 秒），与普通稿件 view 接口、课程接口的秒口径不同。国内版 `BangumiInfoFetcher` 与国际版 `IntlBangumiInfoFetcher` 同步修正；字段缺失时仍回落为 0。
+- **番剧/视频被误判为"存在播放限制、接口返回不可播放"**：`limit_play_reason` 为空时，`PLAY_WHOLE` 表示整片可播，继续解析。`limit_play_reason` 非空时优先按限制原因拒绝，即使 `play_detail` 为 `PLAY_WHOLE`。
+- **试看与完全不可播的提示不再混为一句笼统文案**：`limit_play_reason` 为空时按 `play_detail` 给出可执行指引——`PLAY_PREVIEW` 提示"仅提供试看片段，请登录并在需要时开通大会员"，`PLAY_NONE` 提示"对当前账号完全不可播放，可能未登录/非大会员/已下架或受地区限制"。
+- **`play_video_type` 作为备用字段**：`play_detail` 缺失或为空时读取 `result.play_video_type`（`whole` / `preview` / `none`），也支持省略 `play_check` 的响应。
+- **国内番剧分 P 时长**：从番剧详情读取正片及花絮的时长并换算为秒。字段缺失或无效时显示 `00m00s`。
+
+### 工程与验证
+
+- 新增播放限制回归测试，覆盖明确限制优先、三种播放范围的处理以及缺少 `play_check` 时的回退。
 
 ## [1.7.9] - 2026-11-15
 
