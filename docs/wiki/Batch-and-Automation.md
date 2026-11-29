@@ -34,12 +34,14 @@ BBDown 支持直接传入各类合集与播单链接：
 
 ### 2.1 历史防重归档 (`--save-archives-to-file`)
 在长期批量或定时增量下载时，开启 `--save-archives-to-file` 会在程序目录下自动生成并维护 `BBDown.archives` 记录文件：
-- **自动记录**：成功下载的视频 `aid`。
+- **自动记录**：稿件的全部分 P 都处理成功后记录其 `aid`。仅解析模式（`-I`）照常展示结果。
 - **自动跳过**：后续再次运行同类命令时，只要 `aid` 已存在于记录文件中，程序会直接跳过下载，避免重复拉取。
 
 ```bash
 BBDown --save-archives-to-file -p 1-50 "https://space.bilibili.com/163637592"
 ```
+
+若旧版本已把只下载了部分分 P 的稿件记入归档，补下该稿件时可以关闭归档选项。
 
 ### 2.2 防风控请求延迟 (`--delay-per-page`)
 批量下载合集或大批量分 P 时，频繁发起高画质流请求可能触发 B 站的反爬风控（返回 412 或临时封禁 IP）。建议使用 `--delay-per-page` 设置分 P 之间的等待秒数：
@@ -88,7 +90,7 @@ BBDown --notify-webhook "https://api.example.com/notify/bbdown" <URL>
 crontab -e
 
 # 添加定时任务（每天凌晨 03:00 执行）
-0 3 * * * cd /data/bbdown && ./BBDown sub check --save-archives-to-file >> /var/log/bbdown_sub.log 2>&1
+0 3 * * * cd /data/bbdown && ./BBDown sub check >> /var/log/bbdown_sub.log 2>&1
 ```
 
 ### 示例 B：PowerShell 批量处理链接文本

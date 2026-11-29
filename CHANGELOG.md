@@ -2,7 +2,7 @@
 
 本文件遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 规范，版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
-## [Unreleased]
+## [1.7.10] - 2026-11-30
 
 ### 修复
 
@@ -10,6 +10,10 @@
 - **试看与完全不可播的提示不再混为一句笼统文案**：`limit_play_reason` 为空时按 `play_detail` 给出可执行指引——`PLAY_PREVIEW` 提示"仅提供试看片段，请登录并在需要时开通大会员"，`PLAY_NONE` 提示"对当前账号完全不可播放，可能未登录/非大会员/已下架或受地区限制"。
 - **`play_video_type` 作为备用字段**：`play_detail` 缺失或为空时读取 `result.play_video_type`（`whole` / `preview` / `none`），也支持省略 `play_check` 的响应。
 - **国内番剧分 P 时长**：从番剧详情读取正片及花絮的时长并换算为秒。字段缺失或无效时显示 `00m00s`。
+- **切换下载器时校验 aria2 未完成文件**：发现控制文件时，内置下载器会下载完整数据并替换预分配文件，下载失败时保留 aria2 的续传状态。
+- **纯音频输出**：`--audio-only` 按 `.m4a` 路径检查已有成品，支持为已有视频单独下载音频。
+- **FLV 交互选画质**：使用所选画质对应的媒体分段，下载重试沿用已选档位。
+- **多分 P 归档**：全部分 P 成功处理后才归档稿件，仅解析模式可以查看已归档条目，归档文件只由下载更新。
 
 ### 工程与验证
 
@@ -678,7 +682,8 @@
 
 ---
 
-[Unreleased]: https://github.com/AliverAnme/BBDown/compare/v1.7.9...HEAD
+[Unreleased]: https://github.com/AliverAnme/BBDown/compare/v1.7.10...HEAD
+[1.7.10]: https://github.com/AliverAnme/BBDown/compare/v1.7.9...v1.7.10
 [1.7.9]: https://github.com/AliverAnme/BBDown/compare/v1.7.8...v1.7.9
 [1.7.8]: https://github.com/AliverAnme/BBDown/compare/v1.7.7...v1.7.8
 [1.7.7]: https://github.com/AliverAnme/BBDown/compare/v1.7.6...v1.7.7

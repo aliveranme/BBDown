@@ -48,7 +48,7 @@ BBDown [选项] <URL或标识符>
 | | `--tv-host` | `string ("api.snm0516.aisee.tv")` | 自定义 TV 端接口请求 Host |
 | | `--area` | `string ("")` | 使用 BiliPlus 时必选，指定区域（`hk` / `tw` / `th`） |
 | `-I` | `--only-show-info` | `bool (false)` | 仅解析并展示媒体流与分 P 信息，不下载 |
-| `-i` | `--interactive` | `bool (false)` | 交互式命令行菜单挑选清晰度与音视频流 |
+| `-i` | `--interactive` | `bool (false)` | 用菜单挑选清晰度与音视频流；FLV 下载重试沿用已选档位 |
 | | `--show-all` | `bool (false)` | 展示所有分 P 标题与元数据 |
 | | `--hide-streams` | `bool (false)` | 控制台隐藏可用音视频流详情列表 |
 | `-p` | `--select-page` | `string ("")` | 分 P 选择表达式（如 `1,3,5-10,ALL,LAST`） |
@@ -57,7 +57,7 @@ BBDown [选项] <URL或标识符>
 | | `--video-ascending` | `bool (false)` | 视频流升序排列（最小文件体积优先） |
 | | `--audio-ascending` | `bool (false)` | 音频流升序排列（最小文件体积优先） |
 | | `--video-only` | `bool (false)` | 仅下载视频流（不下载音频且不混流） |
-| | `--audio-only` | `bool (false)` | 仅下载音频流（不下载视频且不混流） |
+| | `--audio-only` | `bool (false)` | 仅输出音频，默认保存为 `.m4a` |
 | | `--danmaku-only` | `bool (false)` | 仅下载弹幕文件 |
 | | `--cover-only` | `bool (false)` | 仅下载封面图片 |
 | | `--sub-only` | `bool (false)` | 仅下载外挂字幕文件 |
@@ -93,7 +93,7 @@ BBDown [选项] <URL或标识符>
 | | `--ffmpeg-path` | `string ("")` | 手动指定 `ffmpeg` 可执行文件路径 |
 | | `--mp4box-path` | `string ("")` | 手动指定 `mp4box` 可执行文件路径 |
 | | `--use-mp4box` | `bool (false)` | 使用 MP4Box 代替 FFmpeg 进行混流 |
-| | `--use-aria2c` | `bool (false)` | 调用外部 aria2c 引擎进行下载 |
+| | `--use-aria2c` | `bool (false)` | 使用外部 aria2c；改用内置下载器时在完整下载后替换 aria2 的未完成文件 |
 | | `--aria2c-path` | `string ("")` | 手动指定 `aria2c` 可执行文件路径 |
 | | `--aria2c-args` | `string ("")` | 传给 aria2c 的额外命令行参数 |
 | | `--force-http` | `bool (false)` | 媒体流强制使用 HTTP 协议替代 HTTPS |

@@ -73,7 +73,7 @@ BBDown --help
 | `-t` | `--use-tv-api` | 使用 TV 端解析模式 |
 | `-a` | `--use-app-api` | 使用 APP 端解析模式 |
 | `-I` | `--only-show-info` | 仅解析而不下载 |
-| `-i` | `--interactive` | 交互式选择清晰度 |
+| `-i` | `--interactive` | 交互式选择清晰度；FLV 下载重试沿用已选档位 |
 | `-d` | `--download-danmaku` | 下载弹幕 |
 | `-e` | `--encoding-priority` | 编码优先级（如 `hevc,av1,avc`） |
 | `-q` | `--dfn-priority` | 画质优先级 |
@@ -95,11 +95,11 @@ BBDown --help
 
 | 长选项 | 说明 |
 |--------|------|
-| `--video-only` / `--audio-only` | 仅下载视频 / 音频轨 |
+| `--video-only` / `--audio-only` | 仅下载视频 / 音频轨，音频模式默认输出 `.m4a` |
 | `--sub-only` | 仅下载字幕 |
 | `--cover-only` | 仅下载封面 |
 | `--show-all` | 展示所有分 P 标题（默认仅展示前 5 个分 P 标题） |
-| `--save-archives-to-file` | 记录已下载 aid，重复运行时自动跳过 |
+| `--save-archives-to-file` | 稿件的全部分 P 处理完成后记录 aid，后续下载自动跳过 |
 | `--allow-preview` | 允许下载充电专属视频的试看片段（见下） |
 
 外部工具与网络：
@@ -114,7 +114,7 @@ BBDown --help
 | `--work-dir` | 指定下载工作目录（未指定时默认程序目录下的 `Download` 文件夹） |
 | `--insecure` | 跳过 SSL 证书校验 |
 
-断点续传会校验资源身份与分片布局。修改 `--thread-segment-size` 后，旧布局的分片会重新下载；旧版缺少布局信息的多线程续传清单也会触发一次重新下载。使用 aria2c 时，仍有 `.aria2` 控制文件的目标会交给 aria2c 恢复，即使预分配后的文件长度已经等于远端总长。
+断点续传会校验资源身份与分片布局。修改 `--thread-segment-size` 后，旧布局的分片会重新下载；旧版缺少布局信息的多线程续传清单也会触发一次重新下载。使用 aria2c 时，仍有 `.aria2` 控制文件的目标会交给 aria2c 恢复，即使预分配后的文件长度已经等于远端总长。改用内置下载器时，aria2 的未完成文件会在完整数据下载后被替换，替换前保留控制文件。
 
 DRM 解密会先验证临时输出，再替换原媒体。失败、取消或文件被占用时保留原文件，并报告失败；APP 接口的 `grpc-status` 错误也会明确报告。
 
