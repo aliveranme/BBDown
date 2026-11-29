@@ -87,6 +87,8 @@ BBDown serve -l http://0.0.0.0:23333 --max-concurrent 5 --serve-token "secret_to
 
 > 接口在任务登记并生成 JobId 后返回 `202 Accepted`。URL 解析、下载与完成记录持久化由后台任务处理，不会阻塞 `/add-task` 请求。即使 URL 无法解析，也可凭 JobId 查询失败状态。
 
+任务历史以 UTF-8 写入临时文件，刷新到磁盘后原子替换 `bbdown-tasks.json`。写入或替换失败时，服务会记录日志并尝试清理临时文件。
+
 - **错误状态码**：
   - `400 Bad Request`：请求体不是合法 JSON。
   - `401 Unauthorized`：缺少或错误的 `X-Serve-Token`。
