@@ -1,3 +1,4 @@
+using System;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -18,10 +19,12 @@ internal partial class Program
         Page page,
         ParsedResult parsedResult,
         MyOption options,
+        string aidOri,
         string title)
     {
-        // 番剧 season 时长用于展示和估算。充电试看校验沿用原有判定，课程仍参与时长比较。
-        int declaredDuration = videoInfo.IsBangumi && !videoInfo.IsCheese ? 0 : page.dur;
+        // 国内番剧 season 时长用于展示和估算。AV/BV 稿件即使带番剧跳转也使用 view 时长参与校验。
+        bool usesBangumiSeasonDuration = !options.UseIntlApi && aidOri.StartsWith("ep:", StringComparison.Ordinal);
+        int declaredDuration = usesBangumiSeasonDuration ? 0 : page.dur;
         var previewVerdict = UpowerGuard.Inspect(
             videoInfo.IsUpowerExclusive, videoInfo.IsUpowerPlay, declaredDuration, parsedResult.ActualDurationSec);
         if (!previewVerdict.IsPreview) return (true, title);

@@ -258,7 +258,8 @@ internal partial class Program
                         request.Page.points = parsedResult.ExtraPoints;
                     }
 
-                    var previewPolicy = ApplyPreviewPolicy(request.Job.VideoInfo, request.Page, parsedResult, request.Job.Options, title);
+                    var previewPolicy = ApplyPreviewPolicy(
+                        request.Job.VideoInfo, request.Page, parsedResult, request.Job.Options, request.Job.AidOri, title);
                     title = previewPolicy.Title;
                     if (!previewPolicy.ShouldContinue) return false;
 

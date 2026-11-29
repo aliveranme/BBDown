@@ -16,12 +16,13 @@ namespace BBDown.Tests;
 public class UpowerGuardTests
 {
     [Theory]
-    [InlineData(true, false, false, true)]
-    [InlineData(true, false, true, false)]
-    [InlineData(true, true, false, false)]
-    [InlineData(false, false, false, false)]
-    public void ApplyPreviewPolicy_PreservesDurationAndPermissionChecks(
-        bool isBangumi, bool isCheese, bool isUpowerExclusive, bool shouldContinue)
+    [InlineData("ep:3", true, false, false, true)]
+    [InlineData("ep:3", true, false, true, false)]
+    [InlineData("cheese:3", true, true, false, false)]
+    [InlineData("1", false, false, false, false)]
+    [InlineData("1", true, false, false, false)]
+    public void ApplyPreviewPolicy_UsesDurationFromTheMetadataSource(
+        string aidOri, bool isBangumi, bool isCheese, bool isUpowerExclusive, bool shouldContinue)
     {
         Page page = new()
         {
@@ -47,7 +48,7 @@ public class UpowerGuardTests
         };
         ParsedResult parsed = new() { ActualDurationSec = 60 };
 
-        var result = Program.ApplyPreviewPolicy(info, page, parsed, new MyOption(), page.title);
+        var result = Program.ApplyPreviewPolicy(info, page, parsed, new MyOption(), aidOri, page.title);
 
         Assert.Equal(shouldContinue, result.ShouldContinue);
     }
