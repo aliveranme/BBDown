@@ -897,8 +897,7 @@ public static partial class Parser
     };
 
     /// <summary>
-    /// 取本次响应的播放范围。play_detail 与 play_video_type 是同一判定的两个载体，
-    /// 部分响应只给后者，缺失时回退读取（yt-dlp 对两者取 any 匹配，同口径）。
+    /// play_detail 缺失或为空时，读取 result.play_video_type。
     /// </summary>
     private static string ResolvePlayScopeValue(JsonElement playCheck, JsonElement result)
     {
@@ -924,24 +923,21 @@ public static partial class Parser
         if (result.ValueKind != JsonValueKind.Object)
             return;
 
-        if (!result.TryGetProperty("play_check", out var playCheck))
-            return;
-
+        // 部分响应省略 play_check，只在 result 中提供 play_video_type。
+        result.TryGetProperty("play_check", out var playCheck);
         var reason = playCheck.GetValueAsStringSafe("limit_play_reason");
+        var hasReason = !string.IsNullOrWhiteSpace(reason);
         var detail = ResolvePlayScopeValue(playCheck, result);
         var scope = ClassifyPlayScope(detail);
 
-        // PLAY_WHOLE 往往伴随空的 limit_play_reason 单独出现，语义是"整片可播"。
-        // 旧的"任一字段非空即拒绝"会把正常可播响应判成限制——线上实测即
-        // limit_play_reason=(空) + play_detail=PLAY_WHOLE。正常响应不打用户可见
-        // 日志（每条可播番剧都打一行会淹没有用输出），走 Debug 便于排障。
-        if (scope == PlayScope.Whole)
+        // 明确的限制原因优先于播放范围。
+        if (!hasReason && scope == PlayScope.Whole)
         {
             Logger.LogDebug("play_check: 整片可播（play_detail={0}）", detail);
             return;
         }
 
-        if (string.IsNullOrWhiteSpace(reason) && string.IsNullOrWhiteSpace(detail))
+        if (!hasReason && string.IsNullOrWhiteSpace(detail))
             return;
 
         var message = reason switch
@@ -950,16 +946,11 @@ public static partial class Parser
             "PAY_LIMIT" => "当前番剧/视频存在付费限制，接口返回不可播放",
             "VIP_LIMIT" => "当前番剧/视频需要大会员权限，接口返回不可播放",
             "TIME_LOCK" => "当前番剧/视频尚未到可播放时间，接口返回不可播放",
-            // reason 常为空、只有 play_detail 时走这里。按 play_detail 分档给出可执行
-            // 提示——笼统的"存在播放限制"让用户无从判断该登录还是该开会员。
-            _ => scope switch
-            {
-                PlayScope.Preview => "当前番剧/视频仅提供试看片段，接口不返回完整内容："
-                                     + "请登录（Cookie / --use-tv-api 等凭据）并在需要时开通大会员",
-                PlayScope.None => "当前番剧/视频对当前账号完全不可播放："
-                                  + "可能未登录、非大会员，或该内容已下架/受地区限制",
-                _ => "当前番剧/视频存在播放限制，接口返回不可播放"
-            }
+            _ when !hasReason && scope == PlayScope.Preview =>
+                "当前番剧/视频仅提供试看片段，接口不返回完整内容：请登录（Cookie / --access-token）并在需要时开通大会员",
+            _ when !hasReason && scope == PlayScope.None =>
+                "当前番剧/视频对当前账号完全不可播放：可能未登录、非大会员，或该内容已下架/受地区限制",
+            _ => "当前番剧/视频存在播放限制，接口返回不可播放"
         };
 
         throw new InvalidOperationException($"{message} (limit_play_reason={SanitizeServerText(reason)}, play_detail={SanitizeServerText(detail)})");

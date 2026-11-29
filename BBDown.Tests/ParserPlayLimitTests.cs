@@ -20,13 +20,38 @@ public class ParserPlayLimitTests
         Assert.Contains("play_detail=PLAY_NONE", ex.Message);
     }
 
-    // 线上实测：正常可播的番剧响应会给出 limit_play_reason="" + play_detail=PLAY_WHOLE，
-    // 语义是"整片可播"（yt-dlp 同口径，只在 PLAY_PREVIEW 时告警）。把 PLAY_WHOLE
-    // 当成播放限制会让所有正常番剧在解析第一步就失败。
+    [Theory]
+    [InlineData("AREA_LIMIT", "PLAY_WHOLE", "区域限制")]
+    [InlineData("PAY_LIMIT", "PLAY_WHOLE", "付费限制")]
+    [InlineData("VIP_LIMIT", "PLAY_WHOLE", "需要大会员权限")]
+    [InlineData("TIME_LOCK", "PLAY_WHOLE", "尚未到可播放时间")]
+    [InlineData("UNKNOWN_LIMIT", "PLAY_WHOLE", "存在播放限制")]
+    [InlineData("UNKNOWN_LIMIT", "PLAY_PREVIEW", "存在播放限制")]
+    public void ThrowIfPlayLimited_ExplicitReason_TakesPriority(string reason, string detail, string expectedMessage)
+    {
+        var json = $$"""
+        {
+            "result": {
+                "play_check": {
+                    "limit_play_reason": "{{reason}}",
+                    "play_detail": "{{detail}}"
+                }
+            }
+        }
+        """;
+        using var doc = JsonDocument.Parse(json);
+        var ex = Assert.Throws<InvalidOperationException>(() => Parser.ThrowIfPlayLimited(doc.RootElement));
+
+        Assert.Contains(expectedMessage, ex.Message);
+        Assert.Contains($"limit_play_reason={reason}", ex.Message);
+        Assert.Contains($"play_detail={detail}", ex.Message);
+    }
+
     [Theory]
     [InlineData("""{"code":0,"result":{"play_check":{"limit_play_reason":"","play_detail":"PLAY_WHOLE"}}}""")]
     [InlineData("""{"code":0,"result":{"play_check":{"play_detail":"PLAY_WHOLE"}}}""")]
     [InlineData("""{"code":0,"result":{"play_check":{"limit_play_reason":"","play_detail":"play_whole"}}}""")]
+    [InlineData("""{"result":{"play_check":{"limit_play_reason":"  ","play_detail":"PLAY_WHOLE"}}}""")]
     public void ThrowIfPlayLimited_WholePlayable_DoesNotThrow(string json)
     {
         using var doc = JsonDocument.Parse(json);
@@ -55,20 +80,30 @@ public class ParserPlayLimitTests
         Assert.Contains("完全不可播放", ex.Message);
     }
 
-    // play_video_type 是同一判定的另一个载体（取小写短词 whole/preview/none），
-    // 部分响应只给这个字段。yt-dlp 对 (play_detail, play_video_type) 取 any 匹配。
     [Theory]
-    [InlineData("whole", false)]
-    [InlineData("preview", true)]
-    [InlineData("none", true)]
-    public void ThrowIfPlayLimited_PlayVideoType_FallbackWhenDetailMissing(string playVideoType, bool shouldThrow)
+    [InlineData("""{"result":{"play_video_type":"whole"}}""", null)]
+    [InlineData("""{"result":{"play_video_type":"preview"}}""", "仅提供试看片段")]
+    [InlineData("""{"result":{"play_video_type":"none"}}""", "完全不可播放")]
+    [InlineData("""{"result":{"play_check":{},"play_video_type":"whole"}}""", null)]
+    [InlineData("""{"result":{"play_check":{"play_detail":" "},"play_video_type":"preview"}}""", "仅提供试看片段")]
+    [InlineData("""{"result":{"play_check":{"play_detail":null},"play_video_type":"none"}}""", "完全不可播放")]
+    [InlineData("""{"result":{"play_check":null,"play_video_type":"preview"}}""", "仅提供试看片段")]
+    [InlineData("""{"result":{"play_check":"legacy","play_video_type":"none"}}""", "完全不可播放")]
+    [InlineData("""{"result":{"play_check":{"limit_play_reason":"VIP_LIMIT"},"play_video_type":"whole"}}""", "需要大会员权限")]
+    [InlineData("""{"result":{"play_check":{"play_detail":"PLAY_WHOLE"},"play_video_type":"preview"}}""", null)]
+    [InlineData("""{"result":{"play_check":{"play_detail":"PLAY_PREVIEW"},"play_video_type":"whole"}}""", "仅提供试看片段")]
+    [InlineData("""{"result":{"play_check":{"play_detail":"PLAY_UNRECOGNIZED"},"play_video_type":"whole"}}""", "存在播放限制")]
+    public void ThrowIfPlayLimited_PlayVideoType_IsFallback(string json, string? expectedMessage)
     {
-        var json = """{"code":0,"result":{"play_check":{},"play_video_type":"TYPE"}}"""
-            .Replace("TYPE", playVideoType);
         using var doc = JsonDocument.Parse(json);
-        var ex = Record.Exception(() => Parser.ThrowIfPlayLimited(doc.RootElement));
-        if (shouldThrow) Assert.IsType<InvalidOperationException>(ex);
-        else Assert.Null(ex);
+        if (expectedMessage is null)
+        {
+            Parser.ThrowIfPlayLimited(doc.RootElement);
+            return;
+        }
+
+        var ex = Assert.Throws<InvalidOperationException>(() => Parser.ThrowIfPlayLimited(doc.RootElement));
+        Assert.Contains(expectedMessage, ex.Message);
     }
 
     // TV 接口（playurltv / x/tv/playurl）顶层 result 是历史遗留字符串（线上实测 "suee"），
