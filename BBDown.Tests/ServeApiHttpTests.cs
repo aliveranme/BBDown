@@ -645,8 +645,30 @@ public class ServeApiHttpTests
         Assert.NotNull(loaded);
         Assert.Single(loaded);
 
-        // 不应残留临时文件（原子写完成即清理）
-        Assert.False(File.Exists(server.TaskFile + ".tmp"), "原子写完成后不应残留 .tmp 文件");
+        Assert.Empty(Directory.EnumerateFiles(Path.GetDirectoryName(server.TaskFile)!, Path.GetFileName(server.TaskFile) + ".tmp-*"));
+    }
+
+    [Fact]
+    public async Task PersistFinishedTasks_WhenReplaceFails_RemovesTemporaryFile()
+    {
+        var dir = Directory.CreateTempSubdirectory("bbdown-task-store-");
+        var target = Directory.CreateDirectory(Path.Combine(dir.FullName, "tasks.json"));
+        var existing = Path.Combine(target.FullName, "existing.txt");
+        await File.WriteAllTextAsync(existing, "keep");
+        try
+        {
+            // 使用已存在的目录阻止原子替换，触发服务正常的持久化路径。
+            using var server = new RunningServer(taskFilePath: target.FullName);
+            using var response = await server.Client.DeleteAsync("/remove-finished/");
+
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Equal("keep", await File.ReadAllTextAsync(existing));
+            Assert.Empty(dir.EnumerateFiles("tasks.json.tmp-*"));
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
     }
 
     [Fact]

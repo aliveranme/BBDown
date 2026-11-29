@@ -24,8 +24,7 @@ internal partial class Program
         DownloadTask? relatedTask,
         CancellationToken cancellationToken)
     {
-        List<Subtitle> subtitleInfo = [];
-        if (options.OnlyShowInfo) return (subtitleInfo, null);
+        if (options.OnlyShowInfo) return ([], null);
 
         var workAidDir = PathUtil.ResolveWorkPath(page.aid);
         if (!Directory.Exists(workAidDir)) Directory.CreateDirectory(workAidDir);
@@ -45,12 +44,17 @@ internal partial class Program
             }
         }
 
+        bool includeChapters = !options.SkipMux && !options.SubOnly && !options.DanmakuOnly && !options.CoverOnly;
+        bool includeSubtitles = !options.SkipSubtitle && !options.DanmakuOnly && !options.CoverOnly;
+        if (includeChapters) Logger.LogDebug("尝试获取章节信息...");
+        if (includeSubtitles) Logger.LogDebug("获取字幕...");
+        var (points, subtitleInfo) = await SubUtil.GetPlayerMetadataAsync(
+            page.aid, page.cid, page.epid, page.index, options.UseIntlApi, includeChapters, includeSubtitles, cancellationToken);
+        page.points = points;
+
         bool anyProductProduced = false;
-        if (!options.SkipSubtitle && !options.DanmakuOnly && !options.CoverOnly)
+        if (includeSubtitles)
         {
-            Logger.LogDebug("获取字幕...");
-            subtitleInfo = await SubUtil.GetSubtitlesAsync(
-                page.aid, page.cid, page.epid, page.index, options.UseIntlApi, cancellationToken);
             if (options.SkipAi && subtitleInfo.Any())
             {
                 Logger.Log("跳过下载AI字幕");

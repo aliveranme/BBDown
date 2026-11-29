@@ -222,34 +222,9 @@ public static partial class BBDownUtil
     /// <returns></returns>
     public static async Task<List<ViewPoint>> FetchPointsAsync(string cid, string aid, CancellationToken token = default)
     {
-        var points = new List<ViewPoint>();
-        try
-        {
-            // 端点名带 wbi：登录态（nav 已取得密钥）下补 WBI 签名（与 SubUtil 同款收口），
-            // 未登录保持无签名（空 key 的 w_rid 必被 -352 拒绝，现状无签名反而可用）
-            string api = !string.IsNullOrEmpty(Config.Current.Wbi)
-                ? $"https://api.bilibili.com/x/player/wbi/v2?{Parser.WbiSign($"aid={aid}&cid={cid}&wts={ServerClock.NowUnixSeconds()}")}"
-                : $"https://api.bilibili.com/x/player/wbi/v2?cid={cid}&aid={aid}";
-            string json = await HTTPUtil.GetWebSourceAsync(api, token: token);
-            using var infoJson = JsonDocument.Parse(json);
-            if (infoJson.RootElement.TryGetPropertySafe("data")?.TryGetProperty("view_points", out JsonElement vPoint) == true)
-            {
-                foreach (var point in vPoint.EnumerateArray())
-                {
-                    points.Add(new ViewPoint()
-                    {
-                        title = point.GetStringSafe("content"),
-                        start = point.GetInt32Safe("from"),
-                        end = point.GetInt32Safe("to")
-                    });
-                }
-            }
-        }
-        catch (Exception ex) when (ex is HttpRequestException or JsonException or KeyNotFoundException)
-        {
-            Logger.LogWarn($"获取章节信息失败 (cid={cid}, aid={aid}): {ex.Message}");
-        }
-        return points;
+        var metadata = await SubUtil.GetPlayerMetadataAsync(aid, cid, epId: "", index: 0, intl: false,
+            includeChapters: true, includeSubtitles: false, token: token);
+        return metadata.Points;
     }
 
     /// <summary>

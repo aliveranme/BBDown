@@ -238,9 +238,6 @@ internal partial class Program
             {
                 try
                 {
-                    Logger.LogDebug("尝试获取章节信息...");
-                    request.Page.points = await BBDownUtil.FetchPointsAsync(request.Page.cid, request.Page.aid, cancellationToken);
-
                     // 工作区路径（分P 的 aid 目录）统一基于任务流工作目录解析为绝对路径：
                     // serve 下不写进程 CWD，相对路径必须经 PathUtil.ResolveWorkPath 落到
                     // Config.Current.WorkDir，否则并发任务各自 --work-dir 的文件会互相错位。

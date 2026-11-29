@@ -4,7 +4,7 @@ namespace BBDown.Core.Util;
 internal interface IApiTransport
 {
     Task<string> GetStringAsync(string url, CancellationToken token = default, bool rejectHtml = true);
-    Task<byte[]> PostAsync(string url, byte[] body, Dictionary<string, string> headers, CancellationToken token = default);
+    Task<byte[]> PostAsync(string url, byte[] body, Dictionary<string, string>? headers, CancellationToken token = default);
 }
 
 internal sealed class HttpApiTransport : IApiTransport
@@ -14,6 +14,6 @@ internal sealed class HttpApiTransport : IApiTransport
     public Task<string> GetStringAsync(string url, CancellationToken token = default, bool rejectHtml = true)
         => HTTPUtil.GetWebSourceAsync(url, token: token, rejectHtml: rejectHtml);
 
-    public Task<byte[]> PostAsync(string url, byte[] body, Dictionary<string, string> headers, CancellationToken token = default)
+    public Task<byte[]> PostAsync(string url, byte[] body, Dictionary<string, string>? headers, CancellationToken token = default)
         => HTTPUtil.GetPostResponseAsync(url, body, headers, token);
 }

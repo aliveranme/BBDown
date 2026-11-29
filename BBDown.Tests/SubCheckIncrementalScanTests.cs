@@ -92,15 +92,37 @@ public class SubCheckIncrementalScanTests
     }
 
     [Fact]
-    public async Task BoundaryDuplicate_CountsOnce_AndDoesNotKeepPaging()
+    public async Task BoundaryDuplicate_CountsOnce_AndLooksPastAnUnarchivedAid()
     {
-        // 翻页期间 UP 主新增投稿会让边界条目在相邻两页重复；重复项不算"本页新增"，
-        // 否则会在边界处永远多翻一页
-        var (fetch, requested) = FakePages(150, ["n1", "k1"], ["n1", "k2"], ["k3"]);
+        var (fetch, requested) = FakePages(150, ["n1", "k1"], ["n1", "k2"], ["n2", "k3"]);
         var newAids = await Collect(Known("k1", "k2", "k3"), fullScan: false, fetch);
 
-        Assert.Equal(["n1"], newAids);
-        Assert.Equal([1, 2], requested);
+        Assert.Equal(["n1", "n2"], newAids);
+        Assert.Equal([1, 2, 3], requested);
+    }
+
+    [Fact]
+    public async Task RepeatedPage_AllowsOneMorePageToMakeProgress()
+    {
+        var (fetch, requested) = FakePages(150, ["n1", "n2"], ["n1", "n2"], ["n3"]);
+
+        var newAids = await Collect(Known(), fullScan: false, fetch);
+
+        Assert.Equal(["n1", "n2", "n3"], newAids);
+        Assert.Equal([1, 2, 3], requested);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ConsecutiveRepeats_StopOnlyTheIncrementalScan(bool fullScan)
+    {
+        var (fetch, requested) = FakePages(200, ["n1"], ["n1"], ["n1"], ["n2"]);
+
+        var newAids = await Collect(Known(), fullScan, fetch);
+
+        Assert.Equal(fullScan ? ["n1", "n2"] : ["n1"], newAids);
+        Assert.Equal(fullScan ? [1, 2, 3, 4] : [1, 2, 3], requested);
     }
 
     [Fact]
