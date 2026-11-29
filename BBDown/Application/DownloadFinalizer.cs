@@ -47,8 +47,6 @@ internal sealed record DownloadFinalizationRequest(
 /// </summary>
 internal sealed class DownloadFinalizer
 {
-    private const int FileHandleReleaseDelayMs = 200;
-
     private readonly Func<DownloadFinalizationRequest, string, CancellationToken, Task<int>> _mux;
     private readonly Func<string, string> _resolveWorkPath;
     private readonly Action<string> _log;
@@ -66,6 +64,7 @@ internal sealed class DownloadFinalizer
     public async Task<MuxOutcome> RunAsync(
         DownloadFinalizationRequest request, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (request.FastSkipChecked && File.Exists(request.SavePath) && new FileInfo(request.SavePath).Length != 0)
         {
             _log($"{request.SavePath}已存在, 跳过下载...");
@@ -88,18 +87,15 @@ internal sealed class DownloadFinalizer
         // 写入唯一临时产物并校验成功后再原子替换最终路径，避免失败或取消留下半成品。
         // 保留 .mp4 后缀，供 mp4box 按扩展名确定 ISOM 封装格式。
         string? muxingPath = request.SavePath + $".muxing-{Guid.NewGuid():N}.mp4";
-        bool muxSucceeded = false;
         try
         {
             int code = await _mux(request, muxingPath, cancellationToken);
-            if (code != 0 || !File.Exists(muxingPath) || new FileInfo(muxingPath).Length == 0)
-                return MuxOutcome.Failed;
+            bool hasValidOutput = code == 0 && File.Exists(muxingPath) && new FileInfo(muxingPath).Length > 0;
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!hasValidOutput) return MuxOutcome.Failed;
 
             File.Move(muxingPath, request.SavePath, true);
             muxingPath = null;
-            muxSucceeded = true;
-            _log("清理临时文件...");
-            await Task.Delay(FileHandleReleaseDelayMs, cancellationToken);
         }
         finally
         {
@@ -108,11 +104,12 @@ internal sealed class DownloadFinalizer
                 try { if (File.Exists(muxingPath)) File.Delete(muxingPath); }
                 catch (Exception ex) when (ExceptionPolicies.IsBestEffortFailure(ex)) { }
             }
-
-            CleanupDownloadedTracks(request);
         }
 
-        return muxSucceeded ? MuxOutcome.Succeeded : MuxOutcome.Failed;
+        // 发布完成后才清理轨道。混流失败或取消时保留输入供重试。
+        _log("清理临时文件...");
+        CleanupDownloadedTracks(request);
+        return MuxOutcome.Succeeded;
     }
 
     private static void CleanupSupersededTracks(DownloadFinalizationRequest request)
