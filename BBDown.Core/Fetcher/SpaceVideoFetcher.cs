@@ -101,7 +101,7 @@ public class SpaceVideoFetcher : IFetcher, IAidLister
     /// 逐页收集"尚未下载过"的 aid，遇到**整页都已下载过**即停止翻页。
     ///
     /// 投稿列表接口固定 order=pubdate（倒序），因此某页全部命中订阅历史时，更旧的页
-    /// 必然也都是已下载过的内容——继续翻页只是白花请求额度并加重风控。判据取"整页"
+    /// 通常也都是已下载过的内容。判据取"整页"
     /// 而非"遇到第一个已下载 aid"：列表在翻页期间会被 UP 主新增/删除稿件扰动，按单个
     /// 已下载条目停会更容易漏掉边界上的新投稿。
     ///
@@ -128,10 +128,11 @@ public class SpaceVideoFetcher : IFetcher, IAidLister
         {
             throw new InvalidOperationException($"未获取到 mid:{mid} 的任何投稿视频");
         }
-        var pageHasNew = AddNewAids(newAids, seen, firstAids, known);
+        var pageHasUnarchivedAid = AddNewAids(newAids, seen, firstAids, known);
+        bool previousPageStalled = false;
 
         var totalPage = Math.Max(1, (int)Math.Ceiling((double)totalCount / PageSize));
-        while (pageNumber < totalPage && (fullScan || pageHasNew))
+        while (pageNumber < totalPage && (fullScan || pageHasUnarchivedAid))
         {
             pageNumber++;
             Logger.Log($"正在获取第 {pageNumber}/{totalPage} 页投稿列表...");
@@ -143,10 +144,20 @@ public class SpaceVideoFetcher : IFetcher, IAidLister
                 Logger.LogWarn($"第 {pageNumber} 页未返回任何投稿，停止翻页（已取到 {seen.Count}/{totalCount} 个）");
                 break;
             }
-            pageHasNew = AddNewAids(newAids, seen, moreAids, known);
+            int seenBefore = seen.Count;
+            pageHasUnarchivedAid = AddNewAids(newAids, seen, moreAids, known);
+            // 偏移分页可能因新增投稿而短暂重复一整页。增量模式多探一页，
+            // 连续两页没有任何新见条目时停止，避免接口一直重复返回同一批稿件。
+            bool pageStalled = seen.Count == seenBefore;
+            if (!fullScan && pageHasUnarchivedAid && previousPageStalled && pageStalled)
+            {
+                Logger.LogWarn($"第 {pageNumber - 1}、{pageNumber} 页均未返回新的投稿条目，停止翻页（已取到 {seen.Count}/{totalCount} 个）");
+                return newAids;
+            }
+            previousPageStalled = pageStalled;
         }
 
-        if (!fullScan && !pageHasNew && pageNumber < totalPage)
+        if (!fullScan && !pageHasUnarchivedAid && pageNumber < totalPage)
         {
             Logger.Log($"第 {pageNumber} 页起均为已下载过的内容，提前结束扫描（共 {totalPage} 页；--full-scan 可强制全量扫描）");
         }
@@ -160,20 +171,21 @@ public class SpaceVideoFetcher : IFetcher, IAidLister
     }
 
     /// <summary>
-    /// 把本页"尚未下载过且未见过"的 aid 追加进结果，返回本页是否有新增。
-    /// 跨页边界重复的 aid 已被上一页收进结果，不计为本页新增（否则会在边界反复多翻一页）。
+    /// 把本页首次遇到且未下载过的 aid 追加进结果，返回本页是否包含未下载过的 aid。
+    /// 跨页重复项仍参与历史判断，因为本次扫描期间已见过的 aid 尚未下载。
     /// </summary>
     private static bool AddNewAids(List<string> target, HashSet<string> seen, IReadOnlyList<string> aids, IReadOnlySet<string> known)
     {
-        var anyNew = false;
+        var anyUnarchived = false;
         foreach (var aid in aids)
         {
-            if (string.IsNullOrEmpty(aid) || !seen.Add(aid)) continue;
+            if (string.IsNullOrEmpty(aid)) continue;
+            bool firstSeen = seen.Add(aid);
             if (known.Contains(aid)) continue;
-            target.Add(aid);
-            anyNew = true;
+            anyUnarchived = true;
+            if (firstSeen) target.Add(aid);
         }
-        return anyNew;
+        return anyUnarchived;
     }
 
     private static async Task<(List<Page> pages, bool steinGate)> ExpandEntriesAsync(
