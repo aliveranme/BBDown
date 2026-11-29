@@ -298,19 +298,19 @@ internal partial class Program
                         request, parsedResult, subtitleInfo, audioMaterial, downloadConfig,
                         desc, title, pic, coverPath, pagesCount, pubTime, cancellationToken);
                     var dashPreparation = PrepareDashTracks(parsedResult, request.Job.Options, request.Page, request.Job.EncodingPriority, request.Job.DfnPriority);
-                    if (!dashPreparation.IsDash && dashSelection is not null)
-                        throw new InvalidOperationException("重试时未返回已选的 DASH 音视频流");
+                    int videoIndex = 0;
+                    int audioIndex = 0;
+                    if (dashSelection is not null)
+                    {
+                        if (!dashPreparation.IsDash)
+                            throw new InvalidOperationException("重试时未返回已选的 DASH 音视频流");
+                        (videoIndex, audioIndex) = dashSelection.Resolve(parsedResult);
+                    }
                     if (dashPreparation.EarlyResult.HasValue) return dashPreparation.EarlyResult.Value;
 
                     if (dashPreparation.IsDash)
                     {
-                        int videoIndex = 0;
-                        int audioIndex = 0;
-                        if (dashSelection is not null)
-                        {
-                            (videoIndex, audioIndex) = dashSelection.Resolve(parsedResult);
-                        }
-                        else if (request.Job.Options.Interactive)
+                        if (dashSelection is null && request.Job.Options.Interactive)
                         {
                             SelectTrackManually(parsedResult, ref videoIndex, ref audioIndex);
                             dashSelection = new DashTrackSelection(parsedResult, videoIndex, audioIndex);
