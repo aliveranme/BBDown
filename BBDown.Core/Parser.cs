@@ -869,6 +869,44 @@ public static partial class Parser
         return sb.ToString().Trim();
     }
 
+    /// <summary>
+    /// play_detail / play_video_type 表达的"当前身份能拿到多少内容"。与
+    /// <c>limit_play_reason</c>（限制原因）是两个正交维度：前者是结果，后者是缘由。
+    /// </summary>
+    private enum PlayScope
+    {
+        Unknown,
+        /// <summary>整片可播——正常响应，不得当成限制。</summary>
+        Whole,
+        /// <summary>只下发试看片段（未登录 / 非大会员）。</summary>
+        Preview,
+        /// <summary>对当前账号完全不可播放（下架、区域、未登录且无试看）。</summary>
+        None
+    }
+
+    /// <summary>
+    /// 归一化 play_detail 取值。<c>play_video_type</c> 用同一套语义但取小写短词
+    /// （preview/whole/none），故两种写法都接受。
+    /// </summary>
+    private static PlayScope ClassifyPlayScope(string detail) => detail.ToUpperInvariant() switch
+    {
+        "PLAY_WHOLE" or "WHOLE" => PlayScope.Whole,
+        "PLAY_PREVIEW" or "PREVIEW" => PlayScope.Preview,
+        "PLAY_NONE" or "NONE" => PlayScope.None,
+        _ => PlayScope.Unknown
+    };
+
+    /// <summary>
+    /// play_detail 缺失或为空时，读取 result.play_video_type。
+    /// </summary>
+    private static string ResolvePlayScopeValue(JsonElement playCheck, JsonElement result)
+    {
+        var detail = playCheck.GetValueAsStringSafe("play_detail");
+        return string.IsNullOrWhiteSpace(detail)
+            ? result.GetValueAsStringSafe("play_video_type")
+            : detail;
+    }
+
     internal static void ThrowIfPlayLimited(JsonElement root)
     {
         if (root.ValueKind != JsonValueKind.Object)
@@ -885,12 +923,21 @@ public static partial class Parser
         if (result.ValueKind != JsonValueKind.Object)
             return;
 
-        if (!result.TryGetProperty("play_check", out var playCheck))
-            return;
-
+        // 部分响应省略 play_check，只在 result 中提供 play_video_type。
+        result.TryGetProperty("play_check", out var playCheck);
         var reason = playCheck.GetValueAsStringSafe("limit_play_reason");
-        var detail = playCheck.GetValueAsStringSafe("play_detail");
-        if (string.IsNullOrWhiteSpace(reason) && string.IsNullOrWhiteSpace(detail))
+        var hasReason = !string.IsNullOrWhiteSpace(reason);
+        var detail = ResolvePlayScopeValue(playCheck, result);
+        var scope = ClassifyPlayScope(detail);
+
+        // 明确的限制原因优先于播放范围。
+        if (!hasReason && scope == PlayScope.Whole)
+        {
+            Logger.LogDebug("play_check: 整片可播（play_detail={0}）", detail);
+            return;
+        }
+
+        if (!hasReason && string.IsNullOrWhiteSpace(detail))
             return;
 
         var message = reason switch
@@ -899,6 +946,10 @@ public static partial class Parser
             "PAY_LIMIT" => "当前番剧/视频存在付费限制，接口返回不可播放",
             "VIP_LIMIT" => "当前番剧/视频需要大会员权限，接口返回不可播放",
             "TIME_LOCK" => "当前番剧/视频尚未到可播放时间，接口返回不可播放",
+            _ when !hasReason && scope == PlayScope.Preview =>
+                "当前番剧/视频仅提供试看片段，接口不返回完整内容：请登录（Cookie / --access-token）并在需要时开通大会员",
+            _ when !hasReason && scope == PlayScope.None =>
+                "当前番剧/视频对当前账号完全不可播放：可能未登录、非大会员，或该内容已下架/受地区限制",
             _ => "当前番剧/视频存在播放限制，接口返回不可播放"
         };
 

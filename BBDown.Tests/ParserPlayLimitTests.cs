@@ -20,6 +20,92 @@ public class ParserPlayLimitTests
         Assert.Contains("play_detail=PLAY_NONE", ex.Message);
     }
 
+    [Theory]
+    [InlineData("AREA_LIMIT", "PLAY_WHOLE", "区域限制")]
+    [InlineData("PAY_LIMIT", "PLAY_WHOLE", "付费限制")]
+    [InlineData("VIP_LIMIT", "PLAY_WHOLE", "需要大会员权限")]
+    [InlineData("TIME_LOCK", "PLAY_WHOLE", "尚未到可播放时间")]
+    [InlineData("UNKNOWN_LIMIT", "PLAY_WHOLE", "存在播放限制")]
+    [InlineData("UNKNOWN_LIMIT", "PLAY_PREVIEW", "存在播放限制")]
+    public void ThrowIfPlayLimited_ExplicitReason_TakesPriority(string reason, string detail, string expectedMessage)
+    {
+        var json = $$"""
+        {
+            "result": {
+                "play_check": {
+                    "limit_play_reason": "{{reason}}",
+                    "play_detail": "{{detail}}"
+                }
+            }
+        }
+        """;
+        using var doc = JsonDocument.Parse(json);
+        var ex = Assert.Throws<InvalidOperationException>(() => Parser.ThrowIfPlayLimited(doc.RootElement));
+
+        Assert.Contains(expectedMessage, ex.Message);
+        Assert.Contains($"limit_play_reason={reason}", ex.Message);
+        Assert.Contains($"play_detail={detail}", ex.Message);
+    }
+
+    [Theory]
+    [InlineData("""{"code":0,"result":{"play_check":{"limit_play_reason":"","play_detail":"PLAY_WHOLE"}}}""")]
+    [InlineData("""{"code":0,"result":{"play_check":{"play_detail":"PLAY_WHOLE"}}}""")]
+    [InlineData("""{"code":0,"result":{"play_check":{"limit_play_reason":"","play_detail":"play_whole"}}}""")]
+    [InlineData("""{"result":{"play_check":{"limit_play_reason":"  ","play_detail":"PLAY_WHOLE"}}}""")]
+    public void ThrowIfPlayLimited_WholePlayable_DoesNotThrow(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        Parser.ThrowIfPlayLimited(doc.RootElement); // 整片可播，不应抛异常
+    }
+
+    [Fact]
+    public void ThrowIfPlayLimited_PreviewOnly_Throws()
+    {
+        const string json = """{"code":0,"result":{"play_check":{"limit_play_reason":"","play_detail":"PLAY_PREVIEW"}}}""";
+        using var doc = JsonDocument.Parse(json);
+        var ex = Assert.Throws<InvalidOperationException>(() => Parser.ThrowIfPlayLimited(doc.RootElement));
+        Assert.Contains("play_detail=PLAY_PREVIEW", ex.Message);
+        // 试看区别于完全不可播：提示要指向"登录/大会员"这条可执行路径
+        Assert.Contains("试看", ex.Message);
+        Assert.DoesNotContain("完全不可播放", ex.Message);
+    }
+
+    [Fact]
+    public void ThrowIfPlayLimited_PlayNone_Throws()
+    {
+        const string json = """{"code":0,"result":{"play_check":{"limit_play_reason":"","play_detail":"PLAY_NONE"}}}""";
+        using var doc = JsonDocument.Parse(json);
+        var ex = Assert.Throws<InvalidOperationException>(() => Parser.ThrowIfPlayLimited(doc.RootElement));
+        Assert.Contains("play_detail=PLAY_NONE", ex.Message);
+        Assert.Contains("完全不可播放", ex.Message);
+    }
+
+    [Theory]
+    [InlineData("""{"result":{"play_video_type":"whole"}}""", null)]
+    [InlineData("""{"result":{"play_video_type":"preview"}}""", "仅提供试看片段")]
+    [InlineData("""{"result":{"play_video_type":"none"}}""", "完全不可播放")]
+    [InlineData("""{"result":{"play_check":{},"play_video_type":"whole"}}""", null)]
+    [InlineData("""{"result":{"play_check":{"play_detail":" "},"play_video_type":"preview"}}""", "仅提供试看片段")]
+    [InlineData("""{"result":{"play_check":{"play_detail":null},"play_video_type":"none"}}""", "完全不可播放")]
+    [InlineData("""{"result":{"play_check":null,"play_video_type":"preview"}}""", "仅提供试看片段")]
+    [InlineData("""{"result":{"play_check":"legacy","play_video_type":"none"}}""", "完全不可播放")]
+    [InlineData("""{"result":{"play_check":{"limit_play_reason":"VIP_LIMIT"},"play_video_type":"whole"}}""", "需要大会员权限")]
+    [InlineData("""{"result":{"play_check":{"play_detail":"PLAY_WHOLE"},"play_video_type":"preview"}}""", null)]
+    [InlineData("""{"result":{"play_check":{"play_detail":"PLAY_PREVIEW"},"play_video_type":"whole"}}""", "仅提供试看片段")]
+    [InlineData("""{"result":{"play_check":{"play_detail":"PLAY_UNRECOGNIZED"},"play_video_type":"whole"}}""", "存在播放限制")]
+    public void ThrowIfPlayLimited_PlayVideoType_IsFallback(string json, string? expectedMessage)
+    {
+        using var doc = JsonDocument.Parse(json);
+        if (expectedMessage is null)
+        {
+            Parser.ThrowIfPlayLimited(doc.RootElement);
+            return;
+        }
+
+        var ex = Assert.Throws<InvalidOperationException>(() => Parser.ThrowIfPlayLimited(doc.RootElement));
+        Assert.Contains(expectedMessage, ex.Message);
+    }
+
     // TV 接口（playurltv / x/tv/playurl）顶层 result 是历史遗留字符串（线上实测 "suee"），
     // 非对象 result 下根本没有 play_check 可言：必须原样放行，不能让 TryGetProperty
     // 在非对象元素上抛 JsonElementHasWrongType（曾致 TV 模式番剧/电影下载全量失败）。
