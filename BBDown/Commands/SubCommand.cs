@@ -313,11 +313,7 @@ public class SubCheckCommand : AsyncCommand<SubCheckSettings>
 
                 var history = await SubscriptionStore.LoadHistoryAsync(sub.Target, cancellationToken);
 
-                // 列表型目标（mid:，见 IAidLister）走轻量列举：IFetcher.FetchAsync 会为
-                // **每个**投稿再发一次详情请求展开分P（千稿量级请求 + 120ms 间隔，单订阅即
-                // 十秒到分钟级且显著加重风控），而这里只关心 aid 集合——每个新 aid 的下载
-                // （DoWorkAsync → av{aid}）本来就会各自重新解析一次。
-                // 未实现 IAidLister 的目标（收藏夹/合集/番剧等）保持原全量解析路径。
+                // UP 主投稿和收藏夹订阅只需列出 aid。每个新稿件开始下载时才展开分 P。
                 List<string> newAids;
                 if (fetcher is IAidLister lister)
                 {

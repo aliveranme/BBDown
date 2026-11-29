@@ -11,72 +11,35 @@ namespace BBDown.Core.Fetcher;
 /// https://space.bilibili.com/3/favlist
 ///
 /// </summary>
-public class FavListFetcher : IFetcher
+public class FavListFetcher : IFetcher, IAidLister
 {
+    private const int PageSize = 20;
+    private readonly IApiTransport _transport;
+
+    public FavListFetcher() : this(HttpApiTransport.Instance) { }
+
+    internal FavListFetcher(IApiTransport transport) => _transport = transport;
+
     public async Task<VInfo> FetchAsync(string id, CancellationToken cancellationToken = default)
     {
-        id = id[6..];
-        var parts = id.Split(':', 2);
-        var favId = parts[0];
-        // UrlResolver 产出的形式是 favId:{fid}:{mid}，此处已剥掉 "favId:" 前缀
-        var mid = parts.Length > 1 ? parts[1] : throw new ArgumentException("收藏夹ID格式错误，期望 favId:收藏夹ID:用户ID");
-        //查找默认收藏夹
-        if (favId == "")
-        {
-            var favListApi = $"https://api.bilibili.com/x/v3/fav/folder/created/list-all?up_mid={mid}";
-            using var favDoc = JsonDocument.Parse(await HTTPUtil.GetWebSourceAsync(favListApi, token: cancellationToken));
-            FetcherJson.ThrowIfApiError(favDoc.RootElement, "获取默认收藏夹失败");
-            // RF-65：code=0 但 data 缺失时给可读诊断，而非英文裸 KeyNotFoundException
-            if (!(favDoc.RootElement.TryGetProperty("data", out var favData) && favData.ValueKind == System.Text.Json.JsonValueKind.Object))
-                throw new InvalidOperationException("获取默认收藏夹失败: 响应缺少 data 节点");
-            var list = favData.EnumerateArraySafe("list");
-            var firstFav = list.FirstOrDefault();
-            if (firstFav.ValueKind == System.Text.Json.JsonValueKind.Undefined)
-                throw new InvalidOperationException("该用户没有创建收藏夹");
-            favId = firstFav.GetValueAsStringSafe("id");
-        }
-
-        int pageSize = 20;
         int index = 1;
         List<Page> pagesInfo = new();
         // 翻页去重集合：Contains 是 O(n)，翻页几十页时 O(n²) 拖慢解析；Page 已实现
         // Equals/GetHashCode（按 aid+cid+epid），HashSet 去重与 Contains 语义一致。
         HashSet<Page> seenPages = new();
 
-        var api = $"https://api.bilibili.com/x/v3/fav/resource/list?media_id={favId}&pn=1&ps={pageSize}&order=mtime&type=2&tid=0&platform=web";
-        var json = await HTTPUtil.GetWebSourceAsync(api, token: cancellationToken);
-        using var infoJson = JsonDocument.Parse(json);
-        FetcherJson.ThrowIfApiError(infoJson.RootElement, "获取收藏夹失败");
-        // RF-65：code=0 但 data 缺失时给可读诊断，而非英文裸 KeyNotFoundException
-        if (!(infoJson.RootElement.TryGetProperty("data", out var data) && data.ValueKind == System.Text.Json.JsonValueKind.Object))
-            throw new InvalidOperationException("获取收藏夹失败: 响应缺少 data 节点");
-        var favInfo = data.GetPropertySafe("info");
-        int totalCount = favInfo.GetInt32Safe("media_count");
-        int totalPage = (int)Math.Ceiling((double)totalCount / pageSize);
-        var title = favInfo.GetValueAsStringSafe("title");
-        var intro = favInfo.GetValueAsStringSafe("intro");
-        long pubTime = favInfo.GetInt64Safe("ctime");
-
         var failures = new List<string>();
 
-        // 就地处理一页的 medias。必须在其 JsonDocument 仍存活时调用——
-        // JsonElement 只是对文档的引用，原实现把分页结果 ToList 攒到循环外，
-        // 而每次迭代的 using var jsonDoc 已在迭代末尾释放，随后访问会抛
-        // ObjectDisposedException（收藏夹超过一页即触发）。
         async Task ProcessPageAsync(JsonElement pageData)
         {
-            // 用 EnumerateArraySafe：空收藏夹的 medias 为 null，EnumerateArray 会抛异常
-            foreach (var m in pageData.EnumerateArraySafe("medias"))
+            foreach (var m in AvailableItems(pageData))
             {
-                //只处理未失效视频
-                if (m.GetInt32Safe("attr") != 0) continue;
-
                 var pageCount = m.GetInt32Safe("page");
                 if (pageCount > 1)
                 {
                     try
                     {
-                        var tmpInfo = await new NormalInfoFetcher().FetchAsync(m.GetValueAsStringSafe("id"), cancellationToken);
+                        var tmpInfo = await new NormalInfoFetcher(_transport).FetchAsync(m.GetValueAsStringSafe("id"), cancellationToken);
                         foreach (var item in tmpInfo.PagesInfo)
                         {
                             Page p = new(index++, item)
@@ -137,28 +100,7 @@ public class FavListFetcher : IFetcher
             }
         }
 
-        await ProcessPageAsync(data);
-        for (int page = 2; page <= totalPage; page++)
-        {
-            api = $"https://api.bilibili.com/x/v3/fav/resource/list?media_id={favId}&pn={page}&ps={pageSize}&order=mtime&type=2&tid=0&platform=web";
-            json = await HTTPUtil.GetWebSourceAsync(api, token: cancellationToken);
-            using var jsonDoc = JsonDocument.Parse(json);
-            FetcherJson.ThrowIfApiError(jsonDoc.RootElement, $"获取收藏夹第 {page} 页失败");
-            if (!jsonDoc.RootElement.TryGetProperty("data", out var pageData) || pageData.ValueKind != JsonValueKind.Object)
-            {
-                throw new InvalidOperationException($"获取收藏夹第 {page} 页失败: 响应数据为空");
-            }
-            // 空页保护（RF-26）：totalPage 由接口声称的 media_count 推算，受控/畸形响应源
-            // 可让每页返回 code=0 且 medias 为空/缺失——不中断会把 totalPage 数量的分页
-            // 请求全部打完（请求洪泛）。与 MediaListFetcher/SeriesListFetcher/SpaceVideoFetcher
-            // 的游标停滞中断语义对齐（首个空页即止，LogWarn 说明）。
-            if (!pageData.TryGetProperty("medias", out var mediasElem) || mediasElem.ValueKind != JsonValueKind.Array || !mediasElem.EnumerateArray().Any())
-            {
-                Logger.LogWarn($"收藏夹第 {page} 页无任何稿件，提前结束翻页（media_count 可能与实际不符）");
-                break;
-            }
-            await ProcessPageAsync(pageData);
-        }
+        var (title, intro, pubTime) = await VisitFolderPagesAsync(id, ProcessPageAsync, cancellationToken);
 
         if (failures.Count > 0)
         {
@@ -179,4 +121,78 @@ public class FavListFetcher : IFetcher
 
         return info;
     }
+
+    public async Task<List<string>> ListNewAidsAsync(
+        string id, IReadOnlySet<string> known, bool fullScan, CancellationToken cancellationToken = default)
+    {
+        // 收藏夹可重新排序，每次扫描都翻到末页，已下载的一页仍可能排在新稿件之前。
+        var aids = new List<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        await VisitFolderPagesAsync(id, pageData =>
+        {
+            foreach (var item in AvailableItems(pageData))
+            {
+                string aid = item.GetValueAsStringSafe("id");
+                if (string.IsNullOrEmpty(aid)) continue;
+                // 与完整解析构造 Page 时使用的 aid 规范化一致，兼容已有订阅历史。
+                aid = PathUtil.SanitizePathSegment(aid);
+                if (!known.Contains(aid) && seen.Add(aid)) aids.Add(aid);
+            }
+            return Task.CompletedTask;
+        }, cancellationToken);
+        return aids;
+    }
+
+    private async Task<(string Title, string Intro, long PubTime)> VisitFolderPagesAsync(
+        string id, Func<JsonElement, Task> visitPage, CancellationToken cancellationToken)
+    {
+        // UrlResolver 产出的形式是 favId:{fid}:{mid}。
+        var parts = id[6..].Split(':', 2);
+        var favId = parts[0];
+        var mid = parts.Length > 1 ? parts[1] : throw new ArgumentException("收藏夹ID格式错误，期望 favId:收藏夹ID:用户ID");
+        if (favId == "")
+        {
+            var api = $"https://api.bilibili.com/x/v3/fav/folder/created/list-all?up_mid={mid}";
+            using var favDoc = JsonDocument.Parse(await _transport.GetStringAsync(api, cancellationToken));
+            FetcherJson.ThrowIfApiError(favDoc.RootElement, "获取默认收藏夹失败");
+            if (!favDoc.RootElement.TryGetProperty("data", out var favData) || favData.ValueKind != JsonValueKind.Object)
+                throw new InvalidOperationException("获取默认收藏夹失败: 响应缺少 data 节点");
+            var firstFav = favData.EnumerateArraySafe("list").FirstOrDefault();
+            if (firstFav.ValueKind == JsonValueKind.Undefined)
+                throw new InvalidOperationException("该用户没有创建收藏夹");
+            favId = firstFav.GetValueAsStringSafe("id");
+        }
+
+        string ResourceUrl(int page) =>
+            $"https://api.bilibili.com/x/v3/fav/resource/list?media_id={favId}&pn={page}&ps={PageSize}&order=mtime&type=2&tid=0&platform=web";
+
+        using var firstDocument = JsonDocument.Parse(await _transport.GetStringAsync(ResourceUrl(1), cancellationToken));
+        FetcherJson.ThrowIfApiError(firstDocument.RootElement, "获取收藏夹失败");
+        if (!firstDocument.RootElement.TryGetProperty("data", out var firstData) || firstData.ValueKind != JsonValueKind.Object)
+            throw new InvalidOperationException("获取收藏夹失败: 响应缺少 data 节点");
+        var info = firstData.GetPropertySafe("info");
+        int totalPage = (int)Math.Ceiling((double)info.GetInt32Safe("media_count") / PageSize);
+        var metadata = (info.GetValueAsStringSafe("title"), info.GetValueAsStringSafe("intro"), info.GetInt64Safe("ctime"));
+
+        // 逐页等待回调完成后再释放 JsonDocument。
+        await visitPage(firstData);
+        for (int page = 2; page <= totalPage; page++)
+        {
+            using var document = JsonDocument.Parse(await _transport.GetStringAsync(ResourceUrl(page), cancellationToken));
+            FetcherJson.ThrowIfApiError(document.RootElement, $"获取收藏夹第 {page} 页失败");
+            if (!document.RootElement.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object)
+                throw new InvalidOperationException($"获取收藏夹第 {page} 页失败: 响应数据为空");
+            // 空页意味着接口声明的页数可能与实际不符，停止后续翻页。
+            if (!data.EnumerateArraySafe("medias").Any())
+            {
+                Logger.LogWarn($"收藏夹第 {page} 页无任何稿件，提前结束翻页（media_count 可能与实际不符）");
+                break;
+            }
+            await visitPage(data);
+        }
+        return metadata;
+    }
+
+    private static IEnumerable<JsonElement> AvailableItems(JsonElement pageData)
+        => pageData.EnumerateArraySafe("medias").Where(item => item.GetInt32Safe("attr") == 0);
 }
