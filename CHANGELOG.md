@@ -2,7 +2,7 @@
 
 本文件遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 规范，版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
-## [Unreleased]
+## [1.7.11] - 2026-11-30
 
 ### 优化
 
@@ -16,7 +16,7 @@
 
 - 混流在替换成品前检查取消状态，并对已提交的成品报告成功。
 - UP 主订阅的某一页重复返回仍未下载的稿件时，增量扫描会继续查看下一页。
-- DASH 重试时按轨道标识重新匹配手动选择，避免轨道顺序变化后切换画质或音轨。
+- DASH 重试时优先按稳定媒体地址识别手动选择的轨道，避免轨道重排或码率变化后切换画质或音轨。
 - 同一进程中共享稿件工作目录的任务按顺序下载、混流和清理，避免覆盖或提前删除彼此使用的临时文件。
 
 ## [1.7.10] - 2026-11-30
@@ -699,7 +699,8 @@
 
 ---
 
-[Unreleased]: https://github.com/AliverAnme/BBDown/compare/v1.7.10...HEAD
+[Unreleased]: https://github.com/AliverAnme/BBDown/compare/v1.7.11...HEAD
+[1.7.11]: https://github.com/AliverAnme/BBDown/compare/v1.7.10...v1.7.11
 [1.7.10]: https://github.com/AliverAnme/BBDown/compare/v1.7.9...v1.7.10
 [1.7.9]: https://github.com/AliverAnme/BBDown/compare/v1.7.8...v1.7.9
 [1.7.8]: https://github.com/AliverAnme/BBDown/compare/v1.7.7...v1.7.8
