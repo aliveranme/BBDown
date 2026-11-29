@@ -709,7 +709,7 @@ public static partial class Parser
         };
     }
 
-    /// <summary>FLV（durl）响应解析：最高清晰度重发 → 分段/清晰度映射。</summary>
+    /// <summary>FLV（durl）响应解析：默认请求尝试最高清晰度，再映射分段和清晰度。</summary>
     private static async Task ExtractDurlTracksAsync(
         PlayRequest request, ParsedResult parsedResult, PlayResponse response, CancellationToken token)
     {
@@ -725,8 +725,11 @@ public static partial class Parser
         JsonDocument? retriedResp = null;
         try
         {
-            parsedResult.WebJsonString = await GetPlayJsonAsync(request, GetMaxQn(), token);
-            retriedResp = JsonDocument.Parse(parsedResult.WebJsonString);
+            if (request.Qn == "0")
+            {
+                parsedResult.WebJsonString = await GetPlayJsonAsync(request, GetMaxQn(), token);
+                retriedResp = JsonDocument.Parse(parsedResult.WebJsonString);
+            }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
