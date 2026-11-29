@@ -96,7 +96,8 @@ public class BangumiInfoFetcher : IFetcher
                 cid = page.GetValueAsStringSafe("cid"),
                 epid = pageId,
                 title = _title,
-                dur = 0,
+                // 国内番剧 season 接口返回毫秒，Page.dur 使用秒。
+                dur = Math.Max(0, page.GetInt32Safe("duration") / 1000),
                 res = res,
                 pubTime = page.GetInt64Safe("pub_time"),
             };

@@ -1,4 +1,6 @@
+using BBDown.Core.Entity;
 using BBDown.Core.Util;
+using static BBDown.Core.Entity.Entity;
 
 namespace BBDown.Tests;
 
@@ -13,6 +15,44 @@ namespace BBDown.Tests;
 /// </summary>
 public class UpowerGuardTests
 {
+    [Theory]
+    [InlineData("ep:3", true, false, false, true)]
+    [InlineData("ep:3", true, false, true, false)]
+    [InlineData("cheese:3", true, true, false, false)]
+    [InlineData("1", false, false, false, false)]
+    [InlineData("1", true, false, false, false)]
+    public void ApplyPreviewPolicy_UsesDurationFromTheMetadataSource(
+        string aidOri, bool isBangumi, bool isCheese, bool isUpowerExclusive, bool shouldContinue)
+    {
+        Page page = new()
+        {
+            index = 1,
+            aid = "1",
+            cid = "2",
+            epid = "3",
+            title = "Episode",
+            dur = 300,
+            res = "",
+            pubTime = 0
+        };
+        VInfo info = new()
+        {
+            Title = page.title,
+            Desc = "",
+            Pic = "",
+            PubTime = 0,
+            PagesInfo = [page],
+            IsBangumi = isBangumi,
+            IsCheese = isCheese,
+            IsUpowerExclusive = isUpowerExclusive
+        };
+        ParsedResult parsed = new() { ActualDurationSec = 60 };
+
+        var result = Program.ApplyPreviewPolicy(info, page, parsed, new MyOption(), aidOri, page.title);
+
+        Assert.Equal(shouldContinue, result.ShouldContinue);
+    }
+
     [Fact]
     public void Inspect_FlagsPreview_WhenExclusiveAndNoPlayPermission()
     {

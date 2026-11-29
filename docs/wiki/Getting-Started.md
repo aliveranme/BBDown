@@ -98,6 +98,8 @@ BBDown -t "https://www.bilibili.com/video/BV1qt4y1X7TW"
 BBDown -I "https://www.bilibili.com/video/BV1qt4y1X7TW"
 ```
 
+国内番剧的正片和花絮会在分 P 列表中显示接口提供的时长。接口未提供可用时长时显示 `00m00s`。
+
 ### 3.4 交互式选择画质与编码
 使用 `-i`（`--interactive`）在终端中弹出可视化的多流选择菜单：
 ```bash

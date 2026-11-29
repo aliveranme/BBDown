@@ -1,3 +1,4 @@
+using System;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -13,15 +14,19 @@ namespace BBDown;
 
 internal partial class Program
 {
-    private static (bool ShouldContinue, string Title) ApplyPreviewPolicy(
+    internal static (bool ShouldContinue, string Title) ApplyPreviewPolicy(
         VInfo videoInfo,
         Page page,
         ParsedResult parsedResult,
         MyOption options,
+        string aidOri,
         string title)
     {
+        // 国内番剧 season 时长用于展示和估算。AV/BV 稿件即使带番剧跳转也使用 view 时长参与校验。
+        bool usesBangumiSeasonDuration = !options.UseIntlApi && aidOri.StartsWith("ep:", StringComparison.Ordinal);
+        int declaredDuration = usesBangumiSeasonDuration ? 0 : page.dur;
         var previewVerdict = UpowerGuard.Inspect(
-            videoInfo.IsUpowerExclusive, videoInfo.IsUpowerPlay, page.dur, parsedResult.ActualDurationSec);
+            videoInfo.IsUpowerExclusive, videoInfo.IsUpowerPlay, declaredDuration, parsedResult.ActualDurationSec);
         if (!previewVerdict.IsPreview) return (true, title);
 
         Logger.LogWarn("========================================");

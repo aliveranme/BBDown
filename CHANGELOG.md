@@ -9,6 +9,7 @@
 - **番剧/视频被误判为"存在播放限制、接口返回不可播放"**：`limit_play_reason` 为空时，`PLAY_WHOLE` 表示整片可播，继续解析。`limit_play_reason` 非空时优先按限制原因拒绝，即使 `play_detail` 为 `PLAY_WHOLE`。
 - **试看与完全不可播的提示不再混为一句笼统文案**：`limit_play_reason` 为空时按 `play_detail` 给出可执行指引——`PLAY_PREVIEW` 提示"仅提供试看片段，请登录并在需要时开通大会员"，`PLAY_NONE` 提示"对当前账号完全不可播放，可能未登录/非大会员/已下架或受地区限制"。
 - **`play_video_type` 作为备用字段**：`play_detail` 缺失或为空时读取 `result.play_video_type`（`whole` / `preview` / `none`），也支持省略 `play_check` 的响应。
+- **国内番剧分 P 时长**：从番剧详情读取正片及花絮的时长并换算为秒。字段缺失或无效时显示 `00m00s`。
 
 ### 工程与验证
 

@@ -193,6 +193,8 @@ BBDown -t "https://www.bilibili.com/video/BV1qt4y1X7TW"
 BBDown --show-all "https://www.bilibili.com/video/BV1Y7411d7Ys"
 ```
 
+国内番剧的分 P 列表会显示接口提供的剧集时长，时长不可用时显示 `00m00s`。
+
 选择分 P 下载：
 ```bash
 # 单个分 P
