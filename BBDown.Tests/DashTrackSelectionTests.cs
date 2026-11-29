@@ -63,6 +63,56 @@ public class DashTrackSelectionTests
         Assert.Contains("视频流", exception.Message);
     }
 
+    [Fact]
+    public void ResolveDistinguishesEqualBitrateTracksAcrossCdnAndSignatureChanges()
+    {
+        var other = AudioResource("https://old.example/audio.m4s?track=1&sign=old");
+        var chosen = AudioResource("https://old.example/audio.m4s?track=2&lang=en&deadline=10");
+        var selection = new DashTrackSelection(new ParsedResult { AudioTracks = [other, chosen] }, 0, 1);
+        var retried = new ParsedResult
+        {
+            AudioTracks =
+            [
+                AudioResource("https://new.example/audio.m4s?track=1&sign=new"),
+                AudioResource("https://new.example/audio.m4s?lang=en&deadline=20&track=2"),
+                AudioResource("https://another.example/audio.m4s?lang=en&track=2&sign=new")
+            ]
+        };
+
+        Assert.Equal((0, 1), selection.Resolve(retried));
+    }
+
+    [Theory]
+    [InlineData("https://origin.example/audio.m4s?track=2")]
+    [InlineData("unknown-media-url")]
+    public void ResolveRejectsOtherEqualBitrateTrackWhenSelectedResourceDisappears(string selectedUrl)
+    {
+        var other = AudioResource("https://origin.example/audio.m4s?track=1");
+        var chosen = AudioResource(selectedUrl);
+        var selection = new DashTrackSelection(new ParsedResult { AudioTracks = [other, chosen] }, 0, 1);
+
+        var exception = Assert.Throws<InvalidOperationException>(
+            () => selection.Resolve(new ParsedResult { AudioTracks = [other] }));
+
+        Assert.Contains("音频流", exception.Message);
+    }
+
+    [Fact]
+    public void ResolveAllowsBandwidthRefreshForDuplicateRowsOfTheSameResource()
+    {
+        var initial = new ParsedResult
+        {
+            AudioTracks = [AudioResource("https://old.example/audio.m4s"), AudioResource("https://alias.example/audio.m4s")]
+        };
+        var selection = new DashTrackSelection(initial, 0, 1);
+        var retried = new ParsedResult
+        {
+            AudioTracks = [AudioResource("https://new.example/audio.m4s", 130), AudioResource("https://alias.example/audio.m4s", 130)]
+        };
+
+        Assert.Equal((0, 0), selection.Resolve(retried));
+    }
+
     [Theory]
     [InlineData(true, "视频流")]
     [InlineData(false, "音频流")]
@@ -117,4 +167,11 @@ public class DashTrackSelectionTests
         dur = 100,
         baseUrl = $"https://media.example/{attempt}/{id}.m4s"
     };
+
+    private static Audio AudioResource(string url, long bandwidth = 128)
+    {
+        var track = AudioTrack("30232", bandwidth, "fixture");
+        track.baseUrl = url;
+        return track;
+    }
 }

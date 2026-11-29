@@ -10,7 +10,8 @@ internal sealed class DashTrackSelection
 {
     private readonly record struct VideoIdentity(string Id, string Codecs, string? Resolution, string? FrameRate);
     private readonly record struct AudioIdentity(string Id, string Codecs);
-    private readonly record struct TrackChoice<T>(T Identity, long Bandwidth, bool HasAlternatives);
+    private readonly record struct TrackChoice<T>(
+        T Identity, long Bandwidth, string? MediaIdentity, bool HasAlternatives, bool HasSameBitrateAlternatives);
 
     private readonly TrackChoice<VideoIdentity>? _video;
     private readonly TrackChoice<AudioIdentity>? _audio;
@@ -19,19 +20,8 @@ internal sealed class DashTrackSelection
 
     internal DashTrackSelection(ParsedResult tracks, int videoIndex, int audioIndex)
     {
-        var video = tracks.VideoTracks.ElementAtOrDefault(videoIndex);
-        if (video is not null)
-        {
-            var identity = GetVideoIdentity(video);
-            _video = new(identity, video.bandwidth, tracks.VideoTracks.Count(item => GetVideoIdentity(item) == identity) > 1);
-        }
-
-        var audio = tracks.AudioTracks.ElementAtOrDefault(audioIndex);
-        if (audio is not null)
-        {
-            var identity = GetAudioIdentity(audio);
-            _audio = new(identity, audio.bandwidth, tracks.AudioTracks.Count(item => GetAudioIdentity(item) == identity) > 1);
-        }
+        _video = Capture(tracks.VideoTracks, videoIndex, GetVideoIdentity, item => item.bandwidth, item => item.baseUrl);
+        _audio = Capture(tracks.AudioTracks, audioIndex, GetAudioIdentity, item => item.bandwidth, item => item.baseUrl);
 
         // 背景音和角色配音沿用菜单选定的音频序号。
         DubbingAudioIndex = audioIndex;
@@ -40,15 +30,13 @@ internal sealed class DashTrackSelection
     internal (int VideoIndex, int AudioIndex) Resolve(ParsedResult tracks)
     {
         int videoIndex = _video is { } video
-            ? FindIndex(tracks.VideoTracks, item => GetVideoIdentity(item) == video.Identity, item => item.bandwidth,
-                video.Bandwidth, video.HasAlternatives)
+            ? FindIndex(tracks.VideoTracks, video, GetVideoIdentity, item => item.bandwidth, item => item.baseUrl)
             : 0;
         if (videoIndex < 0)
             throw new InvalidOperationException("重试时未找到之前选择的视频流");
 
         int audioIndex = _audio is { } audio
-            ? FindIndex(tracks.AudioTracks, item => GetAudioIdentity(item) == audio.Identity, item => item.bandwidth,
-                audio.Bandwidth, audio.HasAlternatives)
+            ? FindIndex(tracks.AudioTracks, audio, GetAudioIdentity, item => item.bandwidth, item => item.baseUrl)
             : 0;
         if (audioIndex < 0)
             throw new InvalidOperationException("重试时未找到之前选择的音频流");
@@ -56,26 +44,89 @@ internal sealed class DashTrackSelection
         return (videoIndex, audioIndex);
     }
 
-    // 重新解析可能刷新媒体地址、时长或码率。码率仅用于区分同清晰度、同编码参数的多个轨道。
-    private static int FindIndex<T>(List<T> tracks, Func<T, bool> matchesIdentity, Func<T, long> getBandwidth,
-        long selectedBandwidth, bool hadAlternatives)
+    private static TrackChoice<TIdentity>? Capture<TTrack, TIdentity>(List<TTrack> tracks, int selectedIndex,
+        Func<TTrack, TIdentity> getIdentity, Func<TTrack, long> getBandwidth, Func<TTrack, string> getUrl)
+        where TTrack : class
+        where TIdentity : struct, IEquatable<TIdentity>
     {
-        int matchingIndex = -1;
-        int exactIndex = -1;
-        bool hasAlternatives = hadAlternatives;
+        var selected = tracks.ElementAtOrDefault(selectedIndex);
+        if (selected is null) return null;
+
+        var identity = getIdentity(selected);
+        var bandwidth = getBandwidth(selected);
+        var mediaIdentity = GetMediaIdentity(getUrl(selected));
+        bool hasAlternatives = false;
+        bool hasSameBitrateAlternatives = false;
         for (int index = 0; index < tracks.Count; index++)
         {
             var track = tracks[index];
-            if (!matchesIdentity(track)) continue;
-            hasAlternatives |= matchingIndex >= 0;
-            matchingIndex = index;
-            if (getBandwidth(track) != selectedBandwidth) continue;
-            if (exactIndex >= 0) return -1;
-            exactIndex = index;
+            if (index == selectedIndex || !getIdentity(track).Equals(identity)) continue;
+            bool sameBitrate = getBandwidth(track) == bandwidth;
+            if (sameBitrate && mediaIdentity is not null && GetMediaIdentity(getUrl(track)) == mediaIdentity) continue;
+            hasAlternatives = true;
+            hasSameBitrateAlternatives |= sameBitrate;
         }
 
-        if (exactIndex >= 0) return exactIndex;
+        return new(identity, bandwidth, mediaIdentity, hasAlternatives, hasSameBitrateAlternatives);
+    }
+
+    // 相同轨道的 CDN、签名和码率可能刷新。只在有多个候选项时用码率及媒体路径区分。
+    private static int FindIndex<TTrack, TIdentity>(List<TTrack> tracks, TrackChoice<TIdentity> selected,
+        Func<TTrack, TIdentity> getIdentity, Func<TTrack, long> getBandwidth, Func<TTrack, string> getUrl)
+        where TIdentity : struct, IEquatable<TIdentity>
+    {
+        int matchingIndex = -1;
+        int bitrateIndex = -1;
+        int mediaIndex = -1;
+        long matchingBandwidth = 0;
+        string? matchingMedia = null;
+        string? bitrateMedia = null;
+        bool hasAlternatives = selected.HasAlternatives;
+        bool needsMediaIdentity = selected.HasSameBitrateAlternatives;
+        for (int index = 0; index < tracks.Count; index++)
+        {
+            var track = tracks[index];
+            if (!getIdentity(track).Equals(selected.Identity)) continue;
+
+            var bandwidth = getBandwidth(track);
+            var mediaIdentity = GetMediaIdentity(getUrl(track));
+            if (matchingIndex < 0)
+            {
+                matchingIndex = index;
+                matchingBandwidth = bandwidth;
+                matchingMedia = mediaIdentity;
+            }
+            else if (bandwidth != matchingBandwidth || mediaIdentity is null || mediaIdentity != matchingMedia)
+            {
+                hasAlternatives = true;
+            }
+
+            if (bandwidth != selected.Bandwidth) continue;
+            if (bitrateIndex < 0)
+            {
+                bitrateIndex = index;
+                bitrateMedia = mediaIdentity;
+            }
+            else if (mediaIdentity is null || mediaIdentity != bitrateMedia)
+            {
+                needsMediaIdentity = true;
+            }
+            if (mediaIndex < 0 && mediaIdentity is not null && mediaIdentity == selected.MediaIdentity) mediaIndex = index;
+        }
+
+        if (bitrateIndex >= 0) return needsMediaIdentity ? mediaIndex : bitrateIndex;
         return hasAlternatives ? -1 : matchingIndex;
+    }
+
+    private static string? GetMediaIdentity(string url)
+    {
+        if (url.StartsWith("//", StringComparison.Ordinal)) url = "https:" + url;
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
+            (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp))
+            return null;
+
+        var identity = BBDownDownloadUtil.StableResourceIdentity(uri.PathAndQuery);
+        return identity.Length > 1 ? identity : null;
     }
 
     private static VideoIdentity GetVideoIdentity(Video track)

@@ -144,7 +144,11 @@ public class DownloadHostFallbackTests
 
         static Audio Track(string id) => new()
         {
-            id = id, dfn = id, codecs = "M4A", bandwidth = 100, dur = 10,
+            id = id,
+            dfn = id,
+            codecs = "M4A",
+            bandwidth = 100,
+            dur = 10,
             baseUrl = $"https://{OriginalHost}/{id}.m4s"
         };
     }
