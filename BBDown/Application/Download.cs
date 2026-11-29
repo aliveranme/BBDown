@@ -220,12 +220,18 @@ internal partial class Program
         string title = request.Job.VideoInfo.Title;
         string pic = request.Job.VideoInfo.Pic;
         long pubTime = request.Job.VideoInfo.PubTime;
-        bool selected = false; //用户是否已经手动选择过了轨道
+        bool selected = false; //用户是否已经手动选择过了 DASH 轨道
+        string? selectedFlvQuality = null;
         int retryCount = 0;
         // 页面级重试次数与间隔尊重 --retry-count / --retry-delay（Options.cs 已校验
         // 1~100 / 0~600000）：此前硬编码 3 与 3000ms，用户配置完全被无视。
         int maxRetry = request.Job.Options.RetryCount;
         var pageExecutor = CreateDownloadPageExecutor();
+        Task<ParsedResult> ExtractPageTracksAsync(string quality) => Parser.ExtractTracksAsync(
+            request.Job.AidOri, request.Page.aid, request.Page.cid, request.Page.epid,
+            request.Job.Options.UseTvApi, request.Job.Options.UseIntlApi, request.Job.Options.UseAppApi,
+            request.Job.FirstEncoding!, request.Job.Options.AutoDecryptDrm, qn: quality, token: cancellationToken);
+
         try
         {
             while (retryCount < maxRetry)
@@ -251,7 +257,20 @@ internal partial class Program
                     if (pageAssets.EarlyResult.HasValue) return pageAssets.EarlyResult.Value;
                     //调用解析（默认携带 drm_tech_type=2；响应里的 is_drm 就是"是否 DRM"的判定来源，
                     // 取到 DRM 流后由下方 DownloadPageExecutor 自动走取钥解密，无需用户显式开关）
-                    ParsedResult parsedResult = await Parser.ExtractTracksAsync(request.Job.AidOri, request.Page.aid, request.Page.cid, request.Page.epid, request.Job.Options.UseTvApi, request.Job.Options.UseIntlApi, request.Job.Options.UseAppApi, request.Job.FirstEncoding!, request.Job.Options.AutoDecryptDrm, token: cancellationToken);
+                    ParsedResult parsedResult = await ExtractPageTracksAsync(selectedFlvQuality ?? "0");
+                    if (request.Job.Options.Interactive && selectedFlvQuality is null &&
+                        parsedResult.Clips.Count > 0 && parsedResult.Dfns.Count > 0)
+                    {
+                        // 先记录选择，解析或下载重试时仍使用用户选定的清晰度。
+                        selectedFlvQuality = SelectFlvQuality(parsedResult.Dfns);
+                        parsedResult = await ExtractPageTracksAsync(selectedFlvQuality);
+                    }
+                    if (selectedFlvQuality is not null && parsedResult.Clips.Count == 0)
+                    {
+                        Logger.LogError("所选清晰度未返回可下载的 FLV 分段");
+                        return false;
+                    }
+
                     List<AudioMaterial> audioMaterial = [];
                     if (!request.Page.points.Any())
                     {
@@ -296,17 +315,13 @@ internal partial class Program
 
                         return await pageExecutor.DownloadDashPageAsync(executionContext, videoIndex, audioIndex);
                     }
-                    else if (parsedResult.Clips.Any() && parsedResult.Dfns.Any())
+                    else if (parsedResult.Clips.Count > 0 && (selectedFlvQuality is not null || parsedResult.Dfns.Count > 0))
                     {
-                        var flvPreparation = await PrepareFlvTracksAsync(
-                            parsedResult, request.Page, request.Job.Options, request.Job.AidOri, request.Job.FirstEncoding, request.Job.EncodingPriority, request.Job.DfnPriority, selected, cancellationToken);
-                        parsedResult = flvPreparation.ParsedResult;
-                        executionContext.ParsedResult = parsedResult;
-                        selected = flvPreparation.Selected;
-                        if (flvPreparation.EarlyResult.HasValue) return flvPreparation.EarlyResult.Value;
+                        var earlyResult = PrepareFlvTracks(
+                            parsedResult, request.Job.Options, request.Job.EncodingPriority, request.Job.DfnPriority);
+                        if (earlyResult.HasValue) return earlyResult.Value;
 
-                        return await pageExecutor.DownloadFlvPageAsync(
-                            executionContext, flvPreparation.Clips, flvPreparation.VideoIndex);
+                        return await pageExecutor.DownloadFlvPageAsync(executionContext, parsedResult.Clips, 0);
                     }
                     else
                     {

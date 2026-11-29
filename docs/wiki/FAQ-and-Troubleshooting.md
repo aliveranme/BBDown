@@ -68,7 +68,7 @@
   | `PLAY_NONE` | 对当前账号完全不可播放 | 报"完全不可播放"并中止 |
 
 - **解决方案**：
-  - 如果限制原因为空且 `play_detail=PLAY_WHOLE` 仍报错，请升级到包含该修复的版本（1.7.9 之后）。
+  - 如果限制原因为空且 `play_detail=PLAY_WHOLE` 仍报错，请升级到 1.7.10 或更新版本。
   - `PLAY_PREVIEW`：说明这份响应只给了试看片段。Web 模式用 `BBDown login` 确认登录态，TV/APP 模式检查对应的 `--access-token`，必要时开通大会员。
   - `PLAY_NONE`：常见于未登录、内容已下架或受地区限制；换有权限的账号后重试。
 

@@ -100,6 +100,72 @@ public class DownloadResumeIntegrityTests
     }
 
     [Theory]
+    [InlineData(false, ".aria2")]
+    [InlineData(false, ".aria2__temp")]
+    [InlineData(true, ".aria2")]
+    [InlineData(true, ".aria2__temp")]
+    public async Task BuiltInDownload_ReplacesAria2cPartialEvenAtFullLength(bool multiThread, string markerSuffix)
+    {
+        using var server = new DownloadPipelineTests.LocalByteServer(64 * 1024);
+        var dir = Directory.CreateTempSubdirectory("bbdown-resume-");
+        var target = Path.Combine(dir.FullName, "video.mp4");
+        var url = $"http://127.0.0.1:{server.Port}/file";
+        var controlFile = target + markerSuffix;
+        var config = new BBDownDownloadUtil.DownloadConfig { MultiThread = multiThread };
+
+        try
+        {
+            await File.WriteAllBytesAsync(target, new byte[server.Payload.Length]);
+            await File.WriteAllTextAsync(controlFile, "unfinished");
+            await WriteManifestAsync(target, url, server.Payload.Length);
+
+            if (multiThread)
+                await BBDownDownloadUtil.MultiThreadDownloadAndMergeAsync(url, target, config);
+            else
+                await BBDownDownloadUtil.DownloadFileAsync(url, target, config);
+
+            Assert.Equal(server.PayloadHash, TestHash.ComputeSha256Hex(await File.ReadAllBytesAsync(target)));
+            Assert.False(File.Exists(controlFile));
+            Assert.False(File.Exists(target + ".manifest.json"));
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task FailedBuiltInDownload_PreservesAria2cPartialAndControlFile()
+    {
+        using var server = new ChangingResourceServer(interruptFirst: false);
+        var dir = Directory.CreateTempSubdirectory("bbdown-resume-");
+        var target = Path.Combine(dir.FullName, "video.mp4");
+        var controlFile = target + ".aria2";
+        var partial = new byte[server.NewPayload.Length];
+        var original = Config.Current;
+
+        try
+        {
+            Config.Apply(original with { ThreadSegmentSizeMb = 1, RetryDelayMs = 0 });
+            await File.WriteAllBytesAsync(target, partial);
+            await File.WriteAllTextAsync(controlFile, "unfinished");
+            await WriteManifestAsync(target, server.Url, server.NewPayload.Length);
+
+            await Assert.ThrowsAsync<RemoteResourceChangedException>(() =>
+                BBDownDownloadUtil.MultiThreadDownloadAndMergeAsync(server.Url, target, new() { MultiThread = true }));
+
+            Assert.Equal(partial, await File.ReadAllBytesAsync(target));
+            Assert.Equal("unfinished", await File.ReadAllTextAsync(controlFile));
+            Assert.True(File.Exists(target + ".manifest.json"));
+        }
+        finally
+        {
+            Config.Apply(original);
+            dir.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
     [InlineData(0)] // 旧清单没有分片布局，不能确认后续分片的偏移。
     [InlineData(1)] // 布局一致，保留已有前缀并从中断处续传。
     [InlineData(2)] // 原 2MB 分片改成 1MB：第二分片的起点发生变化。

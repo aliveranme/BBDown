@@ -111,6 +111,7 @@ internal sealed class DownloadPageExecutor
 
         _services.HandlePcdn(options, selectedVideo, selectedAudio);
 
+        if (options.AudioOnly && !options.SkipMux) savePath = Path.ChangeExtension(savePath, ".m4a");
         if (!options.OnlyShowInfo && _services.TrySkipExistingOutput(
             savePath, page.aid, context.CoverPath, context.SubtitleInfo,
             context.RelatedTask, true))
@@ -215,7 +216,6 @@ internal sealed class DownloadPageExecutor
         }
 
         Logger.Log($"开始合并音视频{(context.SubtitleInfo.Any() ? "和字幕" : "")}...");
-        if (options.AudioOnly) savePath = Path.ChangeExtension(savePath, ".m4a");
 
         var isHevc = selectedVideo?.codecs == "HEVC";
         var muxOutcome = await BBDownDownloadUtil.RunWithPathLockAsync(
@@ -281,6 +281,7 @@ internal sealed class DownloadPageExecutor
                 context.RelatedTask, context.CancellationToken);
         }
 
+        if (options.AudioOnly && !options.SkipMux) savePath = Path.ChangeExtension(savePath, ".m4a");
         if (_services.TrySkipExistingOutput(
             savePath, page.aid, context.CoverPath, context.SubtitleInfo,
             context.RelatedTask, context.SelectedPagesInfo.Count == 1))
@@ -312,7 +313,6 @@ internal sealed class DownloadPageExecutor
         }
 
         Logger.Log($"开始混流视频{(context.SubtitleInfo.Any() ? "和字幕" : "")}...");
-        if (options.AudioOnly) savePath = Path.ChangeExtension(savePath, ".m4a");
         var muxOutcome = await BBDownDownloadUtil.RunWithPathLockAsync(
             savePath,
             () => context.Finalizer.RunAsync(new DownloadFinalizationRequest(

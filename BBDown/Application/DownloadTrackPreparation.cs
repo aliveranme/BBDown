@@ -1,13 +1,10 @@
 using System.Collections.Generic;
 using System.Linq;
-using System.Threading;
-using System.Threading.Tasks;
 
 using static BBDown.Core.Entity.Entity;
 
 using BBDown.Core;
 using BBDown.Core.Entity;
-using BBDown.Core.Util;
 
 namespace BBDown;
 
@@ -58,16 +55,24 @@ internal partial class Program
         return (true, options.OnlyShowInfo ? true : null);
     }
 
-    private static async Task<(ParsedResult ParsedResult, List<string> Clips, int VideoIndex, bool Selected, bool? EarlyResult)> PrepareFlvTracksAsync(
+    private static string SelectFlvQuality(List<string> dfns)
+    {
+        int index = 0;
+        dfns.ForEach(key => Logger.LogColor($"{index++}.{AppSettings.QualityMap.GetValueOrDefault(key, $"未知({key})")}"));
+        Logger.Log("请选择最想要的清晰度(输入序号): ", false);
+        Console.ForegroundColor = ConsoleColor.Cyan;
+        int videoIndex = ReadIntSafe();
+        // 索引等于 count 也越界；非法输入回退到首档。
+        if (videoIndex >= dfns.Count || videoIndex < 0) videoIndex = 0;
+        Console.ResetColor();
+        return dfns[videoIndex];
+    }
+
+    private static bool? PrepareFlvTracks(
         ParsedResult parsedResult,
-        Page page,
         MyOption options,
-        string aidOri,
-        string? firstEncoding,
         Dictionary<string, byte> encodingPriority,
-        Dictionary<string, int> dfnPriority,
-        bool selected,
-        CancellationToken cancellationToken)
+        Dictionary<string, int> dfnPriority)
     {
         // DRM 内容没有可用的 FLV 流：给出账号侧的可操作提示（仅当解析结果确实标记为 DRM，
         // 避免把普通的"无 FLV 流"误导成"需要大会员"）
@@ -75,32 +80,10 @@ internal partial class Program
         {
             Logger.LogError("此视频需要大会员登录才能获取完整DRM内容。");
             Logger.LogError("请先运行: BBDown login  或使用 --cookie 参数");
-            return (parsedResult, parsedResult.Clips, 0, selected, false);
+            return false;
         }
 
         var clips = parsedResult.Clips;
-        var dfns = parsedResult.Dfns;
-        int videoIndex = 0;
-        if (options.Interactive && !selected)
-        {
-            int index = 0;
-            dfns.ForEach(key => Logger.LogColor($"{index++}.{AppSettings.QualityMap.GetValueOrDefault(key, $"未知({key})")}"));
-            Logger.Log("请选择最想要的清晰度(输入序号): ", false);
-            Console.ForegroundColor = ConsoleColor.Cyan;
-            videoIndex = ReadIntSafe();
-            // 索引等于 count 也越界；非法输入回退到首档。
-            if (videoIndex >= dfns.Count || videoIndex < 0) videoIndex = 0;
-            Console.ResetColor();
-
-            parsedResult = await Parser.ExtractTracksAsync(
-                aidOri, page.aid, page.cid, page.epid,
-                options.UseTvApi, options.UseIntlApi, options.UseAppApi,
-                firstEncoding!, options.AutoDecryptDrm, dfns[videoIndex], cancellationToken);
-            if (!page.points.Any()) page.points = parsedResult.ExtraPoints;
-            selected = true;
-            videoIndex = 0;
-        }
-
         parsedResult.VideoTracks = SortTracks(
             parsedResult.VideoTracks, dfnPriority, encodingPriority, options.VideoAscending);
         Logger.Log($"共计{parsedResult.VideoTracks.Count}条流(共有{clips.Count}个分段).");
@@ -113,6 +96,6 @@ internal partial class Program
             if (options.OnlyShowInfo) clips.ForEach(Console.WriteLine);
         }
 
-        return (parsedResult, clips, videoIndex, selected, options.OnlyShowInfo ? true : null);
+        return options.OnlyShowInfo ? true : null;
     }
 }

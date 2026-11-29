@@ -278,6 +278,48 @@ public class ParserFixtureTests
         });
     }
 
+    [Fact]
+    public async Task FlvDurl_ExplicitQualityUsesReturnedClipsWithoutRequestingHighestQuality()
+    {
+        using var server = new FakeBilibiliApiServer();
+        const string path = "/x/player/wbi/playurl";
+        server.Register(path, LoadFixture("flv-durl.json"));
+        server.Register(path, "qn", "32", """
+            {"code":0,"data":{"quality":16,"video_codecid":7,"durl":[
+            {"url":"https://upos.example.com/selected.flv","size":2000,"length":6215000}]}}
+            """);
+        await WithFakeApiAsync(server, async () =>
+        {
+            var result = await ExtractAsync("av170001", "170001", "999", qn: "32");
+
+            var request = Assert.Single(server.Requests);
+            Assert.Equal("32", FakeBilibiliApiServer.GetQueryValue(request.Query, "qn"));
+            Assert.Equal(["https://upos.example.com/selected.flv"], result.Clips);
+            // 接口有时会降档。轨道元数据使用接口实际返回的清晰度。
+            Assert.Equal("16", Assert.Single(result.VideoTracks).id);
+        });
+    }
+
+    [Fact]
+    public async Task FlvDurl_ExplicitQualityStillChecksPlaybackRestrictions()
+    {
+        using var server = new FakeBilibiliApiServer();
+        const string path = "/pgc/player/web/v2/playurl";
+        server.Register(path, "qn", "32", """
+            {"code":0,"result":{"play_check":{"limit_play_reason":"VIP_LIMIT","play_detail":"PLAY_PREVIEW"},
+            "durl":[{"url":"https://upos.example.com/preview.flv","size":2000,"length":60000}]}}
+            """);
+        await WithFakeApiAsync(server, async () =>
+        {
+            var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => ExtractAsync("ep:7", "170001", "999", epId: "7", qn: "32"));
+
+            var request = Assert.Single(server.Requests);
+            Assert.Equal("32", FakeBilibiliApiServer.GetQueryValue(request.Query, "qn"));
+            Assert.Contains("VIP_LIMIT", exception.Message);
+        });
+    }
+
     // ── F07：TV durl + qn_extras ──
 
     [Fact]

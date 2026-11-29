@@ -458,6 +458,8 @@ internal static class BBDownDownloadUtil
                     throw new IOException($"下载产物长度({written})与服务器声明({fileSize})不符，触发重试");
                 File.Move(tmpName, path, true);
                 DeleteResumeManifest(tmpName);
+                DeleteResumeManifest(path);
+                DeleteAria2ControlFiles(path);
                 break;
             }
             catch (Exception ex) when (ex is ArgumentException or NotSupportedException or InvalidOperationException)
@@ -531,9 +533,7 @@ internal static class BBDownDownloadUtil
         // 留下的 1MB 视频数据会被下次音频下载当成音频前缀续传（长度正确但内容损坏）。
         // 保留扩展名即隔离音视频的临时文件，且与多线程分片（.vclip/.aclip）的隔离一致。
         string tmpName = path + ".tmp";
-        // 必须要求 fileSize > 0：服务器未返回 Content-Length 时 fileSize 为 0，
-        // 此时若 path 恰好是上次失败留下的空文件，会被误判成"已下载完成"
-        if (fileSize > 0 && File.Exists(path) && new FileInfo(path).Length == fileSize)
+        if (MayReuseBuiltInTarget(path, fileSize))
         {
             var (trustworthy, known) = await VerifyExistingTargetAsync(url, path, fileSize, token);
             if (trustworthy)
@@ -554,6 +554,7 @@ internal static class BBDownDownloadUtil
             {
                 Logger.LogDebug("断点续传: 检测到已完整下载的临时文件且资源身份一致, 直接移动");
                 File.Move(tmpName, path, true);
+                DeleteResumeManifest(path);
                 DeleteResumeManifest(tmpName);
                 return new SingleThreadPrecheck(tmpName, fileSize, null, true);
             }
@@ -597,6 +598,12 @@ internal static class BBDownDownloadUtil
         }
         return new SingleThreadPrecheck(tmpName, fileSize, resumeIfRange, false);
     }
+
+    // aria2 可能把未完成的目标预分配到总长。保留控制文件，直到内置下载器以完整内容替换目标。
+    private static bool MayReuseBuiltInTarget(string path, long fileSize)
+        => fileSize > 0 && File.Exists(path) && new FileInfo(path).Length == fileSize
+            && !File.Exists(path + ".aria2") && !File.Exists(path + ".aria2__temp");
+
     /// <summary>
     /// aria2c 断点续传目标校验（纯文件决策，探测结果由调用方注入）。返回 true 表示
     /// 文件已完整下载，调用方应跳过 aria2c。对存在的 partial/.aria2 控制文件先做
@@ -731,7 +738,7 @@ internal static class BBDownDownloadUtil
             // 非 aria2 路径同样不能只凭 HEAD 长度跳过——HEAD 可能被 CDN 返回缓存/占位长度
             //（与 Content-Range 交叉校验同源的问题），等长陈旧文件会被误报为"已完整下载"。
             // 删除只发生在权威总长**已知**且与探测不符时；复核失败/未知总长退回纯长度跳过。
-            if (!config.UseAria2c && fileSize > 0 && File.Exists(path) && new FileInfo(path).Length == fileSize)
+            if (!config.UseAria2c && MayReuseBuiltInTarget(path, fileSize))
             {
                 // 复核"探测大小是否可信"与两个 Core 路径共用同一实现（VerifyExistingTargetAsync）
                 var (trustworthy, known) = await VerifyExistingTargetAsync(url, path, fileSize, token);
@@ -769,6 +776,7 @@ internal static class BBDownDownloadUtil
                 }
             }
             File.Move(tmpMerged, path, true);
+            DeleteResumeManifest(path);
             // 清理分片、轨道清单（清单随分片一起移除，下次干净开始）与其它下载模式
             // 遗留的工作残留（.tmp/.aria2/.merging）：无消费者，留着会让工作目录永不回收。
             CleanStaleWorkArtifactsFor(path);
@@ -813,7 +821,7 @@ internal static class BBDownDownloadUtil
             return ([], fileSize);
         }
         //已下载过, 跳过下载
-        if (File.Exists(path) && new FileInfo(path).Length == fileSize)
+        if (MayReuseBuiltInTarget(path, fileSize))
         {
             // 与单线程路径共用同一"探测大小权威性"复核；此处额外注意 fileSize 不得被置 0，
             // 否则下方切分崩溃（复核失败/未知总长一律退回纯长度跳过）。
@@ -1064,11 +1072,14 @@ internal static class BBDownDownloadUtil
         string tmpName = path + ".tmp";
         TryDeleteStale(tmpName);
         DeleteResumeManifest(tmpName);
-        TryDeleteStale(path + ".aria2");
-        // aria2 1.37.0 Windows stdin 模式会遗留的控制文件中间态；成功路径一并回收，
-        // 避免下次 PrepareAria2cTarget 把它当成“下载未收尾”而整组重下。
-        TryDeleteStale(path + ".aria2__temp");
+        DeleteAria2ControlFiles(path);
         DeleteResumeManifest(ClipPathFor(path, 0));
+    }
+
+    private static void DeleteAria2ControlFiles(string path)
+    {
+        TryDeleteStale(path + ".aria2");
+        TryDeleteStale(path + ".aria2__temp");
     }
 
     //此函数主要是切片下载逻辑
