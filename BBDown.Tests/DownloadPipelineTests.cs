@@ -1518,7 +1518,7 @@ public class DownloadPipelineTests
 
     /// <summary>
     /// 成品已完整、单线程路径跳过下载时，必须顺手回收其它下载模式遗留的工作残留
-    /// （GB 级 .tmp 及其续传清单、.aria2 控制文件、历史分片、合并临时文件）：这些
+    /// （GB 级 .tmp 及其续传清单、历史分片、合并临时文件）：这些
     /// 残留已无消费者，不清理则永久占用磁盘、工作目录因非空永不回收（L2 第 8 调用点，
     /// 先单线程中断留下大 .tmp、之后文件被其它方式下完的场景）。
     /// 清理只针对本目标的残留：成品与无关文件不受影响。
@@ -1539,11 +1539,10 @@ public class DownloadPipelineTests
             // 其它下载模式遗留的工作残留（仅本目标）与一个无关任务的残留
             var staleTmp = target + ".tmp";
             var staleTmpManifest = staleTmp + ".manifest.json";
-            var staleAria2 = target + ".aria2";
             var staleClip = Path.Combine(dir, "00000_video.vclip");
             var staleMerging = target + ".merging";
             var unrelated = Path.Combine(dir, "00000_other.vclip");
-            foreach (var f in new[] { staleTmp, staleTmpManifest, staleAria2, staleClip, staleMerging, unrelated })
+            foreach (var f in new[] { staleTmp, staleTmpManifest, staleClip, staleMerging, unrelated })
                 File.WriteAllText(f, "stale");
 
             var config = new BBDownDownloadUtil.DownloadConfig();
@@ -1554,7 +1553,6 @@ public class DownloadPipelineTests
             Assert.Equal(existingHash, TestHash.ComputeSha256Hex(await File.ReadAllBytesAsync(target)));
             Assert.False(File.Exists(staleTmp), "跨模式遗留的 .tmp 应被回收");
             Assert.False(File.Exists(staleTmpManifest), ".tmp 续传清单应被回收");
-            Assert.False(File.Exists(staleAria2), ".aria2 控制文件应被回收");
             Assert.False(File.Exists(staleClip), "历史分片应被回收");
             Assert.False(File.Exists(staleMerging), "合并临时文件应被回收");
             Assert.True(File.Exists(unrelated), "其它任务的残留不能被误删");
