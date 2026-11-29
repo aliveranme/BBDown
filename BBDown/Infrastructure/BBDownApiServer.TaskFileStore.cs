@@ -1,4 +1,3 @@
-using System.Text;
 using System.Text.Json;
 using BBDown.Core;
 using BBDown.Core.Util;
@@ -52,7 +51,6 @@ public partial class BBDownApiServer
                     TrimFinishedTasksLocked();
                     snapshot = finishedTasks.Select(t => t.Snapshot()).ToList();
                 }
-                var json = JsonSerializer.Serialize(snapshot, AppJsonSerializerContext.Default.ListDownloadTask);
                 // tmp 名带 GUID（对齐 SubscriptionStore.AtomicWrite）：固定 .tmp 名会让同目录
                 // 的多个 serve 实例并发写盘互相踩踏；代价是崩溃瞬间可能残留孤儿 tmp 文件（罕见且无害）。
                 // Unix 上创建即 owner-only（对齐 BBDown.data）：任务记录含绝对路径/提交 URL，
@@ -61,14 +59,21 @@ public partial class BBDownApiServer
                 var writeOpts = new FileStreamOptions { Mode = FileMode.Create, Access = FileAccess.Write, Share = FileShare.None };
                 if (!OperatingSystem.IsWindows())
                     writeOpts.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
-                using (var fs = new FileStream(tmpFile, writeOpts))
-                using (var writer = new StreamWriter(fs, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false)))
+                try
                 {
-                    writer.Write(json);
-                    writer.Flush();
-                    fs.Flush(flushToDisk: true);
+                    using (var fs = new FileStream(tmpFile, writeOpts))
+                    {
+                        JsonSerializer.Serialize(fs, snapshot, AppJsonSerializerContext.Default.ListDownloadTask);
+                        fs.Flush(flushToDisk: true);
+                    }
+                    File.Move(tmpFile, _taskFile, overwrite: true);
                 }
-                File.Move(tmpFile, _taskFile, overwrite: true);
+                catch
+                {
+                    try { File.Delete(tmpFile); }
+                    catch (Exception ex) when (ExceptionPolicies.IsBestEffortFailure(ex)) { }
+                    throw;
+                }
             }
             // 写盘成功：清零连续失败计数
             Interlocked.Exchange(ref _persistFailures, 0);
