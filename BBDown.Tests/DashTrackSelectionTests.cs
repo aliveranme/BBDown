@@ -83,6 +83,32 @@ public class DashTrackSelectionTests
     }
 
     [Theory]
+    [InlineData(192L)]
+    [InlineData(128L)]
+    public void ResolveKeepsTheSelectedMediaWhenAnotherTrackHasItsOldBitrate(long otherInitialBitrate)
+    {
+        var initial = new ParsedResult
+        {
+            AudioTracks =
+            [
+                AudioResource("https://old.example/audio.m4s?track=1&deadline=10", 128),
+                AudioResource("https://old.example/audio.m4s?track=2&deadline=10", otherInitialBitrate)
+            ]
+        };
+        var selection = new DashTrackSelection(initial, videoIndex: 0, audioIndex: 0);
+        var retried = new ParsedResult
+        {
+            AudioTracks =
+            [
+                AudioResource("https://new.example/audio.m4s?track=2&deadline=20", 128),
+                AudioResource("https://new.example/audio.m4s?track=1&deadline=20", 130)
+            ]
+        };
+
+        Assert.Equal((0, 1), selection.Resolve(retried));
+    }
+
+    [Theory]
     [InlineData("https://origin.example/audio.m4s?track=2")]
     [InlineData("unknown-media-url")]
     public void ResolveRejectsOtherEqualBitrateTrackWhenSelectedResourceDisappears(string selectedUrl)

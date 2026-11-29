@@ -70,7 +70,7 @@ internal sealed class DashTrackSelection
         return new(identity, bandwidth, mediaIdentity, hasAlternatives, hasSameBitrateAlternatives);
     }
 
-    // 相同轨道的 CDN、签名和码率可能刷新。只在有多个候选项时用码率及媒体路径区分。
+    // CDN、签名和码率可能刷新。媒体标识一致时优先保留原轨道，再使用码率判别。
     private static int FindIndex<TTrack, TIdentity>(List<TTrack> tracks, TrackChoice<TIdentity> selected,
         Func<TTrack, TIdentity> getIdentity, Func<TTrack, long> getBandwidth, Func<TTrack, string> getUrl)
         where TIdentity : struct, IEquatable<TIdentity>
@@ -90,6 +90,12 @@ internal sealed class DashTrackSelection
 
             var bandwidth = getBandwidth(track);
             var mediaIdentity = GetMediaIdentity(getUrl(track));
+            if (mediaIdentity is not null && mediaIdentity == selected.MediaIdentity)
+            {
+                if (bandwidth == selected.Bandwidth) return index;
+                if (mediaIndex < 0) mediaIndex = index;
+            }
+
             if (matchingIndex < 0)
             {
                 matchingIndex = index;
@@ -111,10 +117,10 @@ internal sealed class DashTrackSelection
             {
                 needsMediaIdentity = true;
             }
-            if (mediaIndex < 0 && mediaIdentity is not null && mediaIdentity == selected.MediaIdentity) mediaIndex = index;
         }
 
-        if (bitrateIndex >= 0) return needsMediaIdentity ? mediaIndex : bitrateIndex;
+        if (mediaIndex >= 0) return mediaIndex;
+        if (bitrateIndex >= 0) return needsMediaIdentity ? -1 : bitrateIndex;
         return hasAlternatives ? -1 : matchingIndex;
     }
 
