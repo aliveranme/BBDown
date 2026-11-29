@@ -64,7 +64,7 @@ public class SubCheckPathSelectionTests : IDisposable
         }
     }
 
-    /// <summary>只实现 IFetcher（等价于收藏夹/合集/番剧目标）。</summary>
+    /// <summary>只实现 IFetcher（等价于合集/番剧目标）。</summary>
     private sealed class FullFetchFetcher : IFetcher
     {
         private readonly VInfo _info;
@@ -143,11 +143,11 @@ public class SubCheckPathSelectionTests : IDisposable
     [Fact]
     public async Task NonListerTarget_FallsBackToFullFetchPath()
     {
-        // 收藏夹/合集/番剧等未实现 IAidLister 的目标必须保持原全量解析路径
+        // 合集/番剧等未实现 IAidLister 的目标保持全量解析路径。
         var fetcher = new FullFetchFetcher();
 
         var failed = await SubCheckCommand.CheckSubscriptionsAsync(
-            Subs("favId:1:2"), Settings(), CancellationToken.None, (_, _) => fetcher);
+            Subs("listBizId:1"), Settings(), CancellationToken.None, (_, _) => fetcher);
 
         Assert.Equal(0, failed);
         Assert.Equal(1, fetcher.FetchCalls);

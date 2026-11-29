@@ -147,8 +147,10 @@ internal sealed class DownloadOrchestrator
             bool succeeded;
             try
             {
-                succeeded = await _downloadPage(
-                    new PageDownloadRequest(job, page, pagesInfo, savePathFormat), cancellationToken);
+                // 同一 aid 的分P共用封面、轨道工作目录及清理范围，直到本页收尾后再交给下一个任务。
+                var request = new PageDownloadRequest(job, page, pagesInfo, savePathFormat);
+                succeeded = await BBDownDownloadUtil.RunWithWorkspaceLockAsync(
+                    PathUtil.ResolveWorkPath(page.aid), () => _downloadPage(request, cancellationToken), cancellationToken);
             }
             // 单 P 的网络、解析、文件系统和媒体数据异常记为失败后继续处理整批。
             // 与 sub check / watchlater 共用同一份"单条目可跳过"策略；用户取消由体内守卫重抛。

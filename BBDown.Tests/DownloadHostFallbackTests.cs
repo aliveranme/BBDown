@@ -119,6 +119,40 @@ public class DownloadHostFallbackTests
         Assert.Equal(new[] { $"https://{BackupHost}/v.m4s" }, urls);
     }
 
+    [Fact]
+    public async Task RemappedMainAudioDoesNotChangeTheDubbingAudioOrdinal()
+    {
+        var (executor, context, urls) = BuildPage(_ => null, forceReplace: false);
+        context.ParsedResult.AudioTracks.Add(Track("selected-audio"));
+        context.ParsedResult.BackgroundAudioTracks = [Track("selected-background"), Track("other-background")];
+        context.ParsedResult.RoleAudioList =
+        [
+            new AudioMaterialInfo
+            {
+                title = "角色",
+                personName = "",
+                path = "voice.m4a",
+                audio = [Track("selected-voice"), Track("other-voice")]
+            }
+        ];
+
+        var result = await executor.DownloadDashPageAsync(context, 0, audioIndex: 1, dubbingAudioIndex: 0);
+
+        Assert.True(result);
+        Assert.Equal(new[] { "v", "selected-audio", "selected-background", "selected-voice" }
+            .Select(name => $"https://{OriginalHost}/{name}.m4s"), urls);
+
+        static Audio Track(string id) => new()
+        {
+            id = id,
+            dfn = id,
+            codecs = "M4A",
+            bandwidth = 100,
+            dur = 10,
+            baseUrl = $"https://{OriginalHost}/{id}.m4s"
+        };
+    }
+
     /// <summary>构造最小的 DASH 分P下载环境：单条视频轨 + 单条音频轨，SkipMux 使流程止于下载。</summary>
     private static (DownloadPageExecutor Executor, PageExecutionContext Context, List<string> Urls) BuildPage(
         Func<string, Exception?> failFor,

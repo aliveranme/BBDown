@@ -9,16 +9,13 @@ namespace BBDown.Core;
 /// 单订阅就要十秒以上，大 UP 主是分钟级且显著加重风控），
 /// 而每个新 aid 的下载（DoWorkAsync → av{aid}）本来就会各自重新解析一次。
 ///
-/// 目前只有 <see cref="Fetcher.SpaceVideoFetcher"/>（<c>mid:</c> 目标）实现：
-/// 投稿列表接口固定 <c>order=pubdate</c> 倒序返回，"整页都已下载过即停止翻页"这一
-/// 判据成立，代价是停止点之后的更旧页不再扫描（<c>--full-scan</c> 可强制全量重扫）。
-/// 收藏夹（<c>order=mtime</c>，会与用户手动排序/取消收藏交互）、合集/系列暂不实现，
-/// 仍走全量解析路径。
+/// <see cref="Fetcher.SpaceVideoFetcher"/> 可在整页命中历史时结束 <c>mid:</c> 增量扫描。
+/// <see cref="Fetcher.FavListFetcher"/> 扫描收藏夹的所有列表页，因为收藏夹顺序可以变动。
 /// </summary>
 public interface IAidLister
 {
     /// <summary>
-    /// 列出尚未下载过的 aid（按列表顺序，最新在前）。
+    /// 按列表顺序列出尚未下载过的 aid。
     /// </summary>
     /// <param name="id">目标标识，如 <c>mid:163637592</c>。</param>
     /// <param name="known">已成功下载过的 aid 集合（订阅历史）。</param>

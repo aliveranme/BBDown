@@ -267,7 +267,15 @@ internal static class BBDownDownloadUtil
         public int Waiters;
     }
 
-    private static readonly Dictionary<string, PathLock> _downloadLocks = new();
+    private enum PathLockScope
+    {
+        File,
+        Workspace
+    }
+
+    private readonly record struct PathLockKey(string Path, PathLockScope Scope);
+
+    private static readonly Dictionary<PathLockKey, PathLock> _downloadLocks = new();
     private static readonly object _lockFactory = new();
 
     /// <summary>当前登记的路径锁数量。空闲时应为 0，用于验证锁不会累积。</summary>
@@ -288,17 +296,21 @@ internal static class BBDownDownloadUtil
     internal static Task<T> RunWithPathLockAsync<T>(string path, Func<Task<T>> action, CancellationToken token = default)
         => WithPathLockAsync(path, action, token);
 
+    /// <summary>工作区锁涵盖分P从准备素材到清理的过程，可在其中继续获取轨道和成品的文件锁。</summary>
+    internal static Task<T> RunWithWorkspaceLockAsync<T>(string path, Func<Task<T>> action, CancellationToken token)
+        => WithPathLockAsync(path, action, token, PathLockScope.Workspace);
+
     /// <summary>
     /// 规范化为锁键：Path.GetFullPath 展开相对路径/“..”段，Windows 下统一小写
     /// （NTFS 不区分大小写，大小写不同的同一路径应共享一把锁）。
-    /// 规范化必须同时用于 Acquire 与 Unregister，否则字典键不匹配导致锁泄漏。
+    /// 获取和释放使用同一个已规范化的键。
     /// </summary>
-    private static string NormalizeLockKey(string path)
+    private static PathLockKey NormalizeLockKey(string path, PathLockScope scope)
     {
         // 空/空白路径在 GetFullPath 下会抛异常；用固定占位键避免锁机制自身抛错
-        if (string.IsNullOrWhiteSpace(path)) return "<empty>";
+        if (string.IsNullOrWhiteSpace(path)) return new("<empty>", scope);
         string full = Path.GetFullPath(path);
-        return OperatingSystem.IsWindows() ? full.ToLowerInvariant() : full;
+        return new(OperatingSystem.IsWindows() ? full.ToLowerInvariant() : full, scope);
     }
 
     /// <summary>
@@ -306,9 +318,8 @@ internal static class BBDownDownloadUtil
     /// 必须与 <see cref="UnregisterDownloadLock"/> 成对使用，否则字典会持续膨胀 ——
     /// serve 模式是长驻进程，每个下载过的路径都留下一个 SemaphoreSlim 就是内存泄漏。
     /// </summary>
-    private static PathLock AcquireDownloadLock(string path)
+    private static PathLock AcquireDownloadLock(PathLockKey key)
     {
-        var key = NormalizeLockKey(path);
         lock (_lockFactory)
         {
             if (!_downloadLocks.TryGetValue(key, out var pathLock))
@@ -321,9 +332,8 @@ internal static class BBDownDownloadUtil
         }
     }
 
-    private static void UnregisterDownloadLock(string path, PathLock pathLock)
+    private static void UnregisterDownloadLock(PathLockKey key, PathLock pathLock)
     {
-        var key = NormalizeLockKey(path);
         lock (_lockFactory)
         {
             // 仅在没有其他使用者时移除，避免正在等待的线程拿到已被弃用的信号量
@@ -342,7 +352,8 @@ internal static class BBDownDownloadUtil
     /// </summary>
     private static async Task WithPathLockAsync(string path, Func<Task> action, CancellationToken token)
     {
-        var pathLock = AcquireDownloadLock(path);
+        var key = NormalizeLockKey(path, PathLockScope.File);
+        var pathLock = AcquireDownloadLock(key);
         var acquired = false;
         try
         {
@@ -353,13 +364,15 @@ internal static class BBDownDownloadUtil
         finally
         {
             if (acquired) pathLock.Semaphore.Release();
-            UnregisterDownloadLock(path, pathLock);
+            UnregisterDownloadLock(key, pathLock);
         }
     }
 
-    private static async Task<T> WithPathLockAsync<T>(string path, Func<Task<T>> action, CancellationToken token)
+    private static async Task<T> WithPathLockAsync<T>(string path, Func<Task<T>> action, CancellationToken token,
+        PathLockScope scope = PathLockScope.File)
     {
-        var pathLock = AcquireDownloadLock(path);
+        var key = NormalizeLockKey(path, scope);
+        var pathLock = AcquireDownloadLock(key);
         var acquired = false;
         try
         {
@@ -370,7 +383,7 @@ internal static class BBDownDownloadUtil
         finally
         {
             if (acquired) pathLock.Semaphore.Release();
-            UnregisterDownloadLock(path, pathLock);
+            UnregisterDownloadLock(key, pathLock);
         }
     }
 

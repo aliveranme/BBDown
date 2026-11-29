@@ -220,7 +220,7 @@ internal partial class Program
         string title = request.Job.VideoInfo.Title;
         string pic = request.Job.VideoInfo.Pic;
         long pubTime = request.Job.VideoInfo.PubTime;
-        bool selected = false; //用户是否已经手动选择过了 DASH 轨道
+        DashTrackSelection? dashSelection = null;
         string? selectedFlvQuality = null;
         int retryCount = 0;
         // 页面级重试次数与间隔尊重 --retry-count / --retry-delay（Options.cs 已校验
@@ -255,7 +255,7 @@ internal partial class Program
                     //调用解析（默认携带 drm_tech_type=2；响应里的 is_drm 就是"是否 DRM"的判定来源，
                     // 取到 DRM 流后由下方 DownloadPageExecutor 自动走取钥解密，无需用户显式开关）
                     ParsedResult parsedResult = await ExtractPageTracksAsync(selectedFlvQuality ?? "0");
-                    if (request.Job.Options.Interactive && selectedFlvQuality is null &&
+                    if (request.Job.Options.Interactive && dashSelection is null && selectedFlvQuality is null &&
                         parsedResult.Clips.Count > 0 && parsedResult.Dfns.Count > 0)
                     {
                         // 先记录选择，解析或下载重试时仍使用用户选定的清晰度。
@@ -298,19 +298,26 @@ internal partial class Program
                         request, parsedResult, subtitleInfo, audioMaterial, downloadConfig,
                         desc, title, pic, coverPath, pagesCount, pubTime, cancellationToken);
                     var dashPreparation = PrepareDashTracks(parsedResult, request.Job.Options, request.Page, request.Job.EncodingPriority, request.Job.DfnPriority);
+                    int videoIndex = 0;
+                    int audioIndex = 0;
+                    if (dashSelection is not null)
+                    {
+                        if (!dashPreparation.IsDash)
+                            throw new InvalidOperationException("重试时未返回已选的 DASH 音视频流");
+                        (videoIndex, audioIndex) = dashSelection.Resolve(parsedResult);
+                    }
                     if (dashPreparation.EarlyResult.HasValue) return dashPreparation.EarlyResult.Value;
 
                     if (dashPreparation.IsDash)
                     {
-                        int videoIndex = 0;
-                        int audioIndex = 0;
-                        if (request.Job.Options.Interactive && !selected)
+                        if (dashSelection is null && request.Job.Options.Interactive)
                         {
                             SelectTrackManually(parsedResult, ref videoIndex, ref audioIndex);
-                            selected = true;
+                            dashSelection = new DashTrackSelection(parsedResult, videoIndex, audioIndex);
                         }
 
-                        return await pageExecutor.DownloadDashPageAsync(executionContext, videoIndex, audioIndex);
+                        return await pageExecutor.DownloadDashPageAsync(
+                            executionContext, videoIndex, audioIndex, dashSelection?.DubbingAudioIndex);
                     }
                     else if (parsedResult.Clips.Count > 0 && (selectedFlvQuality is not null || parsedResult.Dfns.Count > 0))
                     {

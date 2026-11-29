@@ -67,14 +67,16 @@ internal sealed class DownloadPageExecutor
     internal async Task<bool> DownloadDashPageAsync(
         PageExecutionContext context,
         int videoIndex,
-        int audioIndex)
+        int audioIndex,
+        int? dubbingAudioIndex = null)
     {
         var page = context.Page;
         var options = context.Options;
         var parsedResult = context.ParsedResult;
         var selectedVideo = parsedResult.VideoTracks.ElementAtOrDefault(videoIndex);
         var selectedAudio = parsedResult.AudioTracks.ElementAtOrDefault(audioIndex);
-        var selectedBackgroundAudio = parsedResult.BackgroundAudioTracks.ElementAtOrDefault(audioIndex);
+        int extraAudioIndex = dubbingAudioIndex ?? audioIndex;
+        var selectedBackgroundAudio = parsedResult.BackgroundAudioTracks.ElementAtOrDefault(extraAudioIndex);
 
         Logger.LogDebug("Format Before: " + context.SavePathFormat);
         var savePath = PathUtil.ResolveWorkPath(_services.FormatSavePath(
@@ -156,7 +158,7 @@ internal sealed class DownloadPageExecutor
         {
             foreach (var role in parsedResult.RoleAudioList)
             {
-                int roleIndex = ClampRoleAudioIndex(audioIndex, role.audio.Count);
+                int roleIndex = ClampRoleAudioIndex(extraAudioIndex, role.audio.Count);
                 if (roleIndex < 0) continue;
                 var roleAudio = role.audio[roleIndex];
                 Logger.Log($"开始下载P{page.index}配音[{role.title}]...");
