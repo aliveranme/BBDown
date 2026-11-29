@@ -232,13 +232,13 @@ public static partial class SubUtil
 
     #region 字幕接口
 
-    private static async Task<List<Subtitle>?> GetIntlSubtitlesFromApi1Async(string aid, string cid, string epId, int index, CancellationToken token = default)
+    private static async Task<List<Subtitle>?> GetIntlSubtitlesFromApi1Async(IApiTransport transport, string aid, string cid, string epId, CancellationToken token)
     {
         try
         {
             List<Subtitle> subtitles = new();
             string api = "https://" + (Config.Current.EpHost == "api.bilibili.com" ? "api.biliintl.com" : Config.Current.EpHost) + $"/intl/gateway/web/v2/subtitle?episode_id={epId}";
-            string json = await HTTPUtil.GetWebSourceAsync(api, token: token);
+            string json = await transport.GetStringAsync(api, token);
             using var infoJson = JsonDocument.Parse(json);
             var subs = infoJson.RootElement.GetPropertySafe("data").EnumerateArraySafe("subtitles");
             foreach (var sub in subs)
@@ -266,14 +266,14 @@ public static partial class SubUtil
         }
     }
 
-    private static async Task<List<Subtitle>?> GetIntlSubtitlesFromApi2Async(string aid, string cid, string epId, int index, CancellationToken token = default)
+    private static async Task<List<Subtitle>?> GetIntlSubtitlesFromApi2Async(IApiTransport transport, string aid, string cid, string epId, int index, CancellationToken token)
     {
         try
         {
             List<Subtitle> subtitles = new();
             string api = "https://" + (Config.Current.Host == "api.bilibili.com" ? "api.bilibili.tv" : Config.Current.Host) +
                          $"/intl/gateway/v2/ogv/view/app/season?ep_id={epId}&platform=android&s_locale=zh_SG" + (Config.Current.Token != "" ? $"&access_key={Config.Current.Token}" : "");
-            string json = await HTTPUtil.GetWebSourceAsync(api, token: token);
+            string json = await transport.GetStringAsync(api, token);
             using var infoJson = JsonDocument.Parse(json);
             var modules = infoJson.RootElement.GetPropertySafe("result").GetPropertySafe("modules");
             if (modules.GetArrayLength() == 0) return null;
@@ -305,13 +305,13 @@ public static partial class SubUtil
         }
     }
 
-    private static async Task<List<Subtitle>?> GetSubtitlesFromApi1Async(string aid, string cid, string epId, int index, CancellationToken token = default)
+    private static async Task<List<Subtitle>?> GetSubtitlesFromApi1Async(IApiTransport transport, string aid, string cid, CancellationToken token)
     {
         try
         {
             List<Subtitle> subtitles = new();
             string api = $"https://api.bilibili.com/x/web-interface/view?aid={aid}&cid={cid}";
-            string json = await HTTPUtil.GetWebSourceAsync(api, token: token);
+            string json = await transport.GetStringAsync(api, token);
             using var infoJson = JsonDocument.Parse(json);
             var subs = infoJson.RootElement.GetPropertySafe("data").GetPropertySafe("subtitle").EnumerateArraySafe("list");
             foreach (var sub in subs)
@@ -330,11 +330,6 @@ public static partial class SubUtil
                 subtitles.Add(subtitle);
             }
 
-            //无字幕片源 但是字幕没上导致的空列表，尝试从国际接口获取
-            //if (subtitles.Count == 0 && !string.IsNullOrEmpty(epId))
-            //{
-            //    return await GetSubtitlesAsync(aid, cid, epId, true);
-            //}
             return subtitles;
         }
         catch (Exception ex) when (ExceptionPolicies.IsSubtitleFetchFailure(ex))
@@ -344,42 +339,60 @@ public static partial class SubUtil
         }
     }
 
-    private static async Task<List<Subtitle>?> GetSubtitlesFromApi2Async(string aid, string cid, string epId, int index, CancellationToken token = default)
+    private static async Task<(List<ViewPoint> Points, List<Subtitle>? Subtitles)> GetWebPlayerMetadataAsync(
+        IApiTransport transport, string aid, string cid, bool includeChapters, bool includeSubtitles, CancellationToken token)
     {
+        List<ViewPoint> points = [];
         try
         {
-            List<Subtitle> subtitles = new();
-            // 端点名带 wbi：登录态（nav 已取得密钥）下按规范补签名（参数按 key 升序 + wts），
-            // 兼容接口未来收紧；未登录（密钥为空）保持无签名——空 key 的 w_rid 必被 -352 拒绝，
-            // 现状无签名反而可用（RF-26）。
+            // 有 WBI 密钥时按参数名升序签名。没有密钥时不生成无效的 w_rid。
             string api = !string.IsNullOrEmpty(Config.Current.Wbi)
                 ? $"https://api.bilibili.com/x/player/wbi/v2?{Parser.WbiSign($"aid={aid}&cid={cid}&wts={ServerClock.NowUnixSeconds()}")}"
                 : $"https://api.bilibili.com/x/player/wbi/v2?cid={cid}&aid={aid}";
-            string json = await HTTPUtil.GetWebSourceAsync(api, token: token);
+            string json = await transport.GetStringAsync(api, token);
             using var infoJson = JsonDocument.Parse(json);
-            var subs = infoJson.RootElement.GetPropertySafe("data").GetPropertySafe("subtitle").EnumerateArraySafe("subtitles");
-            foreach (var sub in subs)
+            if (infoJson.RootElement.TryGetPropertySafe("data") is not { ValueKind: JsonValueKind.Object } data)
+                return (points, null);
+
+            if (includeChapters)
+            {
+                foreach (var point in data.EnumerateArraySafe("view_points"))
+                {
+                    points.Add(new ViewPoint
+                    {
+                        title = point.GetStringSafe("content"),
+                        start = point.GetInt32Safe("from"),
+                        end = point.GetInt32Safe("to")
+                    });
+                }
+            }
+
+            if (!includeSubtitles || data.TryGetPropertySafe("subtitle") is not { ValueKind: JsonValueKind.Object } subtitle)
+                return (points, null);
+
+            List<Subtitle> subtitles = [];
+            foreach (var sub in subtitle.EnumerateArraySafe("subtitles"))
             {
                 var lan = sub.GetValueAsStringSafe("lan");
                 var subtitleUrl = sub.GetValueAsStringSafe("subtitle_url");
-                // 空 URL 的条目无法下载：跳过该条目而不是抛异常（同 GetIntlSubtitlesFromApi2）
                 if (string.IsNullOrEmpty(subtitleUrl)) continue;
-                Subtitle subtitle = new()
+                subtitles.Add(new Subtitle
                 {
                     url = subtitleUrl,
                     lan = lan,
                     path = BuildSubtitlePath(aid, cid, lan, "srt")
-                };
-
-                subtitles.Add(subtitle);
+                });
             }
 
-            return subtitles;
+            return (points, subtitles);
         }
         catch (Exception ex) when (ExceptionPolicies.IsSubtitleFetchFailure(ex))
         {
-            Logger.LogDebug("GetSubtitlesFromApi2 failed: {0}", ex.Message);
-            return null;
+            if (includeChapters)
+                Logger.LogWarn($"获取章节信息失败 (cid={cid}, aid={aid}): {ex.Message}");
+            if (includeSubtitles)
+                Logger.LogDebug("GetWebPlayerMetadata failed: {0}", ex.Message);
+            return (points, null);
         }
     }
 
@@ -395,7 +408,7 @@ public static partial class SubUtil
         return AppHelper.PackMessage(obj.ToByteArray());
     }
 
-    private static async Task<List<Subtitle>?> GetSubtitlesFromApi3Async(string aid, string cid, string epId, int index, CancellationToken token = default)
+    private static async Task<List<Subtitle>?> GetSubtitlesFromApi3Async(IApiTransport transport, string aid, string cid, CancellationToken token)
     {
         try
         {
@@ -407,7 +420,7 @@ public static partial class SubUtil
                 return null;
             var data = GetPayload(aidLong, cidLong);
 
-            var t = AppHelper.ReadMessage(await HTTPUtil.GetPostResponseAsync(api, data, token: token));
+            var t = AppHelper.ReadMessage(await transport.PostAsync(api, data, headers: null, token: token));
             var resp = new MessageParser<DmViewReply>(() => new DmViewReply()).ParseFrom(t);
 
             if (resp.Subtitle != null && resp.Subtitle.Subtitles != null)
@@ -440,38 +453,47 @@ public static partial class SubUtil
 
     public static async Task<List<Subtitle>> GetSubtitlesAsync(string aid, string cid, string epId, int index, bool intl, CancellationToken token = default)
     {
-        List<Subtitle>? subtitles = new();
-        if (intl)
+        var metadata = await GetPlayerMetadataAsync(aid, cid, epId, index, intl,
+            includeChapters: false, includeSubtitles: true, token: token);
+        return metadata.Subtitles;
+    }
+
+    /// <summary>获取当前分P所需的章节和字幕，并复用网页播放器接口的响应。</summary>
+    public static Task<(List<ViewPoint> Points, List<Subtitle> Subtitles)> GetPlayerMetadataAsync(
+        string aid, string cid, string epId, int index, bool intl, bool includeChapters, bool includeSubtitles, CancellationToken token = default)
+        => GetPlayerMetadataAsync(HttpApiTransport.Instance, aid, cid, epId, index, intl, includeChapters, includeSubtitles, token);
+
+    internal static async Task<(List<ViewPoint> Points, List<Subtitle> Subtitles)> GetPlayerMetadataAsync(
+        IApiTransport transport, string aid, string cid, string epId, int index, bool intl, bool includeChapters, bool includeSubtitles, CancellationToken token = default)
+    {
+        bool includeWebSubtitles = includeSubtitles && !intl && !string.IsNullOrEmpty(Config.Current.Cookie);
+        (List<ViewPoint> points, List<Subtitle>? subtitles) = includeChapters || includeWebSubtitles
+            ? await GetWebPlayerMetadataAsync(transport, aid, cid, includeChapters, includeWebSubtitles, token)
+            : ([], null);
+
+        if (includeSubtitles && subtitles is null)
         {
-            subtitles = await GetIntlSubtitlesFromApi1Async(aid, cid, epId, index, token) ?? await GetIntlSubtitlesFromApi2Async(aid, cid, epId, index, token);
-        }
-        else
-        {
-            if (Config.Current.Cookie == "")
+            if (intl)
             {
-                subtitles = await GetSubtitlesFromApi3Async(aid, cid, epId, index, token); // 未登录只有APP可以拿到字幕了
+                subtitles = await GetIntlSubtitlesFromApi1Async(transport, aid, cid, epId, token)
+                            ?? await GetIntlSubtitlesFromApi2Async(transport, aid, cid, epId, index, token);
             }
             else
             {
-                subtitles = await GetSubtitlesFromApi2Async(aid, cid, epId, index, token)
-                            ?? await GetSubtitlesFromApi1Async(aid, cid, epId, index, token)
-                            ?? await GetSubtitlesFromApi3Async(aid, cid, epId, index, token);
+                if (includeWebSubtitles)
+                    subtitles = await GetSubtitlesFromApi1Async(transport, aid, cid, token);
+                subtitles ??= await GetSubtitlesFromApi3Async(transport, aid, cid, token);
             }
-
         }
 
-        if (subtitles == null)
-        {
-            return new List<Subtitle>(); //返回空列表
-        }
-
+        subtitles ??= [];
         //修正 url 协议
         foreach (var item in subtitles)
         {
             if (item.url.StartsWith("//")) item.url = "https:" + item.url;
         }
 
-        return subtitles;
+        return (points, subtitles);
     }
 
     public static async Task SaveSubtitleAsync(string url, string path, CancellationToken token = default)

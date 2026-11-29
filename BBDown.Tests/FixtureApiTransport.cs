@@ -14,6 +14,6 @@ internal sealed class FixtureApiTransport(FakeBilibiliApiServer server) : IApiTr
     public Task<string> GetStringAsync(string url, CancellationToken token = default, bool rejectHtml = true)
         => HttpApiTransport.Instance.GetStringAsync(LocalUrl(url), token, rejectHtml);
 
-    public Task<byte[]> PostAsync(string url, byte[] body, Dictionary<string, string> headers, CancellationToken token = default)
+    public Task<byte[]> PostAsync(string url, byte[] body, Dictionary<string, string>? headers, CancellationToken token = default)
         => HttpApiTransport.Instance.PostAsync(LocalUrl(url), body, headers, token);
 }
