@@ -2,7 +2,7 @@
 
 本文件遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 规范，版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
-## [Unreleased]
+## [1.7.12] - 2026-12-09
 
 ### 修复
 
@@ -710,7 +710,8 @@
 
 ---
 
-[Unreleased]: https://github.com/AliverAnme/BBDown/compare/v1.7.11...HEAD
+[Unreleased]: https://github.com/AliverAnme/BBDown/compare/v1.7.12...HEAD
+[1.7.12]: https://github.com/AliverAnme/BBDown/compare/v1.7.11...v1.7.12
 [1.7.11]: https://github.com/AliverAnme/BBDown/compare/v1.7.10...v1.7.11
 [1.7.10]: https://github.com/AliverAnme/BBDown/compare/v1.7.9...v1.7.10
 [1.7.9]: https://github.com/AliverAnme/BBDown/compare/v1.7.8...v1.7.9
