@@ -35,9 +35,9 @@ public class BBDownAria2cTests
     }
 
     [Fact]
-    public async Task DownloadFileByAria2cAsync_NonZeroExit_Throws()
+    public async Task DownloadFileByAria2cAsync_DiskFull_ThrowsWithoutHostFallback()
     {
-        var fake = new FakeAria2cRunner(exitCode: 4); // 达到最大重试次数
+        var fake = new FakeAria2cRunner(exitCode: 9);
         var original = BBDownAria2c.ProcessRunner;
         try
         {
@@ -47,12 +47,41 @@ public class BBDownAria2cTests
                 BBDownAria2c.DownloadFileByAria2cAsync("http://example.com/a.mp4", "out/a.mp4", ""));
 
             // 错误信息应包含可读的退出码说明
-            Assert.Contains("4", ex.Message);
-            Assert.Contains("达到最大重试次数", ex.Message);
+            Assert.Contains("退出码 9", ex.Message);
+            Assert.Contains("磁盘空间不足", ex.Message);
+            Assert.False(DownloadPageExecutor.ShouldFallbackToOriginalHost(
+                "http://origin.example/a.mp4", "http://mirror.example/a.mp4", ex));
         }
         finally
         {
             BBDownAria2c.ProcessRunner = original;
+        }
+    }
+
+    [Theory]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(6)]
+    [InlineData(22)]
+    [InlineData(24)]
+    public async Task DownloadFileByAria2cAsync_RemoteFailure_CanUseOriginalHost(int exitCode)
+    {
+        const string origin = "http://origin.example/a.mp4";
+        const string mirror = "http://mirror.example/a.mp4";
+        var originalRunner = BBDownAria2c.ProcessRunner;
+        try
+        {
+            BBDownAria2c.ProcessRunner = new FakeAria2cRunner(exitCode);
+
+            var ex = await Assert.ThrowsAsync<DownloadTransportException>(() =>
+                BBDownAria2c.DownloadFileByAria2cAsync(mirror, "out/a.mp4", ""));
+
+            Assert.Contains($"退出码 {exitCode}", ex.Message);
+            Assert.True(DownloadPageExecutor.ShouldFallbackToOriginalHost(origin, mirror, ex));
+        }
+        finally
+        {
+            BBDownAria2c.ProcessRunner = originalRunner;
         }
     }
 

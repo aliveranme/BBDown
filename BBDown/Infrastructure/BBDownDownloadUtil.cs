@@ -104,32 +104,27 @@ internal static class BBDownDownloadUtil
         string? IfRange = null,
         long ExpectedTotalSize = -1);
 
+    internal static bool IsRemoteDownloadFailure(Exception ex)
+        => ex is HttpRequestException or TaskCanceledException or DownloadTransportException;
+
     private static async Task<long> RangeDownloadToTmpAsync(RangeDownloadRequest request, CancellationToken token = default)
     {
         using var fileStream = new FileStream(request.TmpName, FileMode.OpenOrCreate);
-        long clipLength = request.ToPosition is > 0 ? request.ToPosition.Value - request.FromPosition + 1 : long.MaxValue;
+        if (request.ToPosition is { } end)
+        {
+            long rangeLength = end - request.FromPosition + 1;
+            if (request.FailOnRangeNotSupported && fileStream.Length == rangeLength)
+            {
+                request.OnProgress(request.ClipIndex, rangeLength, rangeLength);
+                return rangeLength;
+            }
 
-        // 超长旧分片：上次中断可能留下超出目标分片范围的尾部（内容异常变大）。
-        // 此时既有字节不可信——它可能是另一版本/另一资源在相同偏移留下的残留。
-        // 此前把尾部截断后仅凭长度判完成，若远端内容已变化但长度恰好相同，
-        // 会拼出"长度正确但内容损坏"的文件，且下次重试仍看到同一超长分片。
-        // 正确做法是清空并完整重下本分片，不信任截断后"恰好吻合"的长度。
-        if (fileStream.Length > clipLength)
-        {
-            fileStream.SetLength(0);
-            fileStream.Seek(0, SeekOrigin.Begin);
+            // 超长的分片要清空重下。单线程已在下载前检查过完整临时文件，重试时即使
+            // 临时文件恰好达到探测长度，也必须重新验证远端响应。
+            if (fileStream.Length >= rangeLength)
+                fileStream.SetLength(0);
         }
-        else
-        {
-            fileStream.Seek(0, SeekOrigin.End);
-        }
-
-        if (request.ToPosition > 0 && fileStream.Length == clipLength)
-        {
-            // 已下载完成 直接汇报进度并跳过下载
-            request.OnProgress(request.ClipIndex, clipLength, clipLength);
-            return fileStream.Length;
-        }
+        fileStream.Seek(0, SeekOrigin.End);
         var downloadedBytes = request.FromPosition + fileStream.Position;
 
         using var httpRequestMessage = new HttpRequestMessage();
@@ -144,7 +139,8 @@ internal static class BBDownDownloadUtil
             httpRequestMessage.Headers.TryAddWithoutValidation("If-Range", request.IfRange);
         httpRequestMessage.RequestUri = new(request.Url);
 
-        using var response = (await HTTPUtil.MediaDownloadClient.SendAsync(httpRequestMessage, HttpCompletionOption.ResponseHeadersRead, token)).EnsureSuccessStatusCode();
+        using var response = await HTTPUtil.MediaDownloadClient.SendAsync(httpRequestMessage, HttpCompletionOption.ResponseHeadersRead, token);
+        response.EnsureSuccessStatusCode();
 
         if (response.StatusCode == HttpStatusCode.OK) // server doesn't response a partial content
         {
@@ -176,10 +172,15 @@ internal static class BBDownDownloadUtil
                 // 返回整文件 206，读入缓冲会浪费巨量内存。
                 fileStream.SetLength(0);
                 fileStream.Seek(0, SeekOrigin.Begin);
-                throw new IOException(
+                throw new DownloadTransportException(
                     $"Content-Range 起始偏移({contentRange?.From?.ToString() ?? "none"})与请求偏移({downloadedBytes})不符，" +
                     "远端内容已变化或服务器行为异常，已丢弃本地内容并重新下载");
             }
+            // 整轨闭区间可能由偏小的 HEAD 长度划定。若 206 没有声明总长，改用开放区间，
+            // 避免用同一份 HEAD 长度截取和验收整轨。多线程的单个分片不承担此判断。
+            if (!request.FailOnRangeNotSupported && request.ToPosition is not null && !contentRange.HasLength)
+                throw new MissingRangeTotalException();
+
             // 206 的 Content-Range 尾段（/total）揭示资源真实总长。HEAD 探测返回的 size
             // 若与真实总长不符（CDN 对 HEAD 返回缓存/占位长度、或探测后内容已变化），
             // 分片划分会按错误大小切割，静默产出截断文件——合并长度校验用的是同一个
@@ -209,11 +210,8 @@ internal static class BBDownDownloadUtil
         try
         {
             // 读停滞看门狗：网络波动时连接可能既不 RST 也不 EOF，只是不再有数据到达
-            //（黑洞/半死 TCP）。ResponseHeadersRead 之后 HttpClient.Timeout 不约束响应体
-            // 读取，无看门狗时 ReadAsync 永久挂起。与直播侧（LiveStreamUtil.StreamToFileAsync）
-            // 同一模式：每收到一段数据重置计时；超时未收到数据视为连接死亡，抛可重试的
-            // IOException（上层 catch 链已含 IOException，见 IsSizeArtifactFailure 同源处理）
-            // 走既有退避重试。真正的用户取消（token 已取消）原样向上传播。
+            //（黑洞/半死 TCP）。ResponseHeadersRead 之后 HttpClient.Timeout 不约束响应体读取。
+            // 每收到一段数据重置计时，超时或读取中断保留为传输失败，供重试和换回原地址使用。
             using var stallCts = CancellationTokenSource.CreateLinkedTokenSource(token);
             stallCts.CancelAfter(MediaReadStallTimeout);
             while (downloadedBytes < totalBytes)
@@ -223,9 +221,13 @@ internal static class BBDownDownloadUtil
                 {
                     received = await stream.ReadAsync(buffer.AsMemory(0, blockSize), stallCts.Token);
                 }
-                catch (OperationCanceledException) when (!token.IsCancellationRequested)
+                catch (OperationCanceledException ex) when (!token.IsCancellationRequested)
                 {
-                    throw new IOException($"下载停滞：{MediaReadStallTimeout.TotalSeconds:0} 秒内未收到数据，已触发重试");
+                    throw new DownloadTransportException($"下载停滞：{MediaReadStallTimeout.TotalSeconds:0} 秒内未收到数据，已触发重试", ex);
+                }
+                catch (IOException ex) when (!token.IsCancellationRequested)
+                {
+                    throw new DownloadTransportException($"读取媒体响应失败：{ex.Message}", ex);
                 }
                 if (received == 0)
                 {
@@ -233,7 +235,7 @@ internal static class BBDownDownloadUtil
                     // 说明连接中断，必须抛错触发重试，不能把截断当成功。
                     // 未声明 Content-Length 时读到 EOF 是正常结束，静默跳出。
                     if (declaredLength is not null)
-                        throw new IOException("下载中断：响应提前结束，已触发重试");
+                        throw new DownloadTransportException("下载中断：响应提前结束，已触发重试");
                     break;
                 }
                 stallCts.CancelAfter(MediaReadStallTimeout); // 收到数据：重置停滞计时
@@ -259,6 +261,10 @@ internal static class BBDownDownloadUtil
                 throw new InvalidOperationException("写入大小与HTTP响应声明不符，触发重试");
         }
         return fileStream.Length;
+    }
+
+    private sealed class MissingRangeTotalException() : IOException("闭区间响应未声明资源总长")
+    {
     }
 
     private sealed class PathLock
@@ -455,13 +461,18 @@ internal static class BBDownDownloadUtil
         // 尺寸修正不消耗 --retry-count（见下方 RemoteSizeMismatchException catch）：
         // 否则 --retry-count 1 时修正后没有剩余下载机会。
         bool sizeRepaired = false;
+        bool useClosedRange = true;
         while (retry < maxRetry)
         {
             try
             {
                 using var progress = new ProgressBar(config.RelatedTask);
+                // 总长已知时发闭区间 Range（bytes=N-<total-1>）：海外源 akamaized.net 拒绝开放区间
+                // bytes=N-（403），闭区间才放行。总长未知（0）时仍用开放区间。每轮按当前 fileSize
+                // 计算，权威总长修正（RemoteSizeMismatchException）后的重试用修正值。
+                long? toPosition = useClosedRange && fileSize > 0 ? fileSize - 1 : null;
                 long written = await RangeDownloadToTmpAsync(new RangeDownloadRequest(
-                    0, url, tmpName, 0, null,
+                    0, url, tmpName, 0, toPosition,
                     (_, downloaded, total) => progress.Report((double)downloaded / total, downloaded),
                     IfRange: resumeIfRange, ExpectedTotalSize: fileSize), token);
                 // 移动最终路径前验证总长度：探测到的远端大小 > 0 时，临时文件必须与之一致。
@@ -478,6 +489,11 @@ internal static class BBDownDownloadUtil
             catch (Exception ex) when (ex is ArgumentException or NotSupportedException or InvalidOperationException)
             {
                 throw; // non-retryable: bad input, unsupported feature, logic error
+            }
+            catch (MissingRangeTotalException)
+            {
+                useClosedRange = false;
+                Logger.LogDebug("闭区间响应未声明资源总长，改用开放区间下载");
             }
             catch (RemoteSizeMismatchException ex)
             {
@@ -1022,7 +1038,12 @@ internal static class BBDownDownloadUtil
                 int backoffMs = (retry + 1) * Config.Current.RetryDelayMs;
                 Logger.LogDebug("分段下载失败(第{0}次重试, {1}ms后): {2}", retry + 1, backoffMs, ex.Message);
                 await Task.Delay(backoffMs, token);
-                if (++retry == maxRetry) throw new IOException($"分段 {clip.index} 下载失败，请检查网络或关闭多线程重试", ex);
+                if (++retry == maxRetry)
+                {
+                    var message = $"分段 {clip.index} 下载失败，请检查网络或关闭多线程重试";
+                    if (IsRemoteDownloadFailure(ex)) throw new DownloadTransportException(message, ex);
+                    throw new IOException(message, ex);
+                }
             }
         }
         // maxRetry <= 0 时上面的循环一次都不执行：与原实现的 lambda 正常结束语义一致
@@ -1174,32 +1195,63 @@ internal static class BBDownDownloadUtil
         }
     }
 
+    /// <summary>探测请求的形态，按顺序尝试（见 <see cref="GetFileSizeAndHeadersAsync"/>）。</summary>
+    internal enum SizeProbeKind
+    {
+        /// <summary>HEAD：不传输响应体，连接可直接回池。</summary>
+        Head,
+        /// <summary>GET + <c>Range: bytes=0-0</c>：总长取自 206 Content-Range 尾段。</summary>
+        RangedGet,
+        /// <summary>不带 Range 的 GET：最后兜底，总长取自 Content-Length。</summary>
+        PlainGet,
+    }
+
+    internal static readonly SizeProbeKind[] SizeProbeOrder = [SizeProbeKind.Head, SizeProbeKind.RangedGet, SizeProbeKind.PlainGet];
+
+    /// <summary>
+    /// 从探测响应读取资源总长：206 只认 Content-Range 尾段（其 Content-Length 只是分片
+    /// 长度，如 bytes=0-0 时为 1，绝不能当总长）；200 / HEAD 用 Content-Length。
+    /// 无法确认时返回 0。
+    /// </summary>
+    internal static long ReadProbeTotalSize(HttpStatusCode status, HttpContentHeaders contentHeaders)
+    {
+        if (status == HttpStatusCode.PartialContent)
+            return contentHeaders.ContentRange is { HasLength: true, Length: { } total } ? total : 0;
+        return contentHeaders.ContentLength ?? 0;
+    }
+
     private static async Task<(long size, HttpResponseHeaders? headers, HttpContentHeaders? contentHeaders)> GetFileSizeAndHeadersAsync(string url, CancellationToken token = default)
     {
         // HEAD 优先：媒体 CDN 普遍支持 HEAD，不传输响应体，连接可直接归还连接池。
-        // 此前用 GET + ResponseHeadersRead 又不消费响应体，连接会被关闭无法复用
-        //（"响应体未消费弃连接"）。HEAD 失败（405/403 等）或未返回 Content-Length 时
-        // 回退 GET，保证返回的 size 是权威值（不因 HEAD 行为差异误判为 0 而退化单线程）。
-        for (int attempt = 0; attempt < 2; attempt++)
+        // HEAD 失败或未声明长度时回退 GET bytes=0-0（单字节，总长取 Content-Range 尾段），
+        // 最后才是不带 Range 的 GET。海外源 upos-hz-mirrorakam.akamaized.net 实测只接受
+        // 闭区间 Range：HEAD、无 Range 的 GET、开放区间 bytes=N- 一律 403；镜像
+        // upos-sz-mirrorcosov 对 HEAD/无 Range GET 返回 567。此前只有 HEAD → 无 Range GET
+        // 两步，两步都被拒，探测直接抛 403，替换 host 后回退原地址的路径因此永远失败。
+        for (int i = 0; i < SizeProbeOrder.Length; i++)
         {
-            var method = attempt == 0 ? HttpMethod.Head : HttpMethod.Get;
+            var kind = SizeProbeOrder[i];
+            bool isLast = i == SizeProbeOrder.Length - 1;
             try
             {
-                using var httpRequestMessage = new HttpRequestMessage(method, url);
+                using var httpRequestMessage = new HttpRequestMessage(kind == SizeProbeKind.Head ? HttpMethod.Head : HttpMethod.Get, url);
                 ApplyMediaRequestHeaders(httpRequestMessage, url);
-                httpRequestMessage.RequestUri = new(url);
-                using var response = (await HTTPUtil.MediaDownloadClient.SendAsync(httpRequestMessage, HttpCompletionOption.ResponseHeadersRead, token)).EnsureSuccessStatusCode();
-                long totalSizeBytes = response.Content.Headers.ContentLength ?? 0;
-                if (method == HttpMethod.Head && totalSizeBytes <= 0)
-                    continue; // HEAD 未声明长度：部分 CDN 对 HEAD 不返回 Content-Length，回退 GET 再探测
+                if (kind == SizeProbeKind.RangedGet) httpRequestMessage.Headers.Range = new(0, 0);
+                using var response = await HTTPUtil.MediaDownloadClient.SendAsync(httpRequestMessage, HttpCompletionOption.ResponseHeadersRead, token);
+                response.EnsureSuccessStatusCode();
+                long totalSizeBytes = ReadProbeTotalSize(response.StatusCode, response.Content.Headers);
+                // 未声明长度（部分 CDN 对 HEAD 不给 Content-Length；Content-Range 为 bytes 0-0/*）：
+                // 换下一种探测再试；最后一种仍未知时按 0（未知）返回，交下载路径处理。
+                if (totalSizeBytes <= 0 && !isLast)
+                    continue;
                 return (totalSizeBytes, response.Headers, response.Content.Headers);
             }
-            catch (HttpRequestException) when (method == HttpMethod.Head)
+            catch (HttpRequestException) when (!isLast)
             {
-                // HEAD 不被支持（405/403 等）：回退 GET（GET 仍失败时异常向上抛出）
+                // 本形态被拒（405/403/567 等）：换下一种（最后一种仍失败时异常向上抛出）
             }
         }
-        // 仅当 GET 也失败时不可达（GET 异常会向上抛出）；此处为编译器兜底
+        // 不可达（最后一种探测要么返回、要么抛出）；此处为编译器兜底
         return (0, null, null);
     }
 
@@ -1415,6 +1467,11 @@ internal static class BBDownDownloadUtil
         Logger.LogDebug("将https更改为http");
         return url.Replace("https:", "http:");
     }
+}
+
+/// <summary>媒体响应、传输或外部下载器的远端失败，可在换回原地址后重试。</summary>
+internal sealed class DownloadTransportException(string message, Exception? innerException = null) : IOException(message, innerException)
+{
 }
 
 /// <summary>分片 If-Range 未获得 206，整条轨道必须重新探测并下载。</summary>

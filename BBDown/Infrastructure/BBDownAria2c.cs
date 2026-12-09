@@ -92,8 +92,12 @@ static class BBDownAria2c
                 $"--auto-file-renaming=false --download-result=hide --allow-overwrite=true --continue=true --console-log-level=warn -x16 -s16 -j16 -k5M {extraArgs} {inputArgument}",
                 stdinContent, token);
             if (code != 0)
-                throw new InvalidOperationException(
-                    $"aria2c 下载失败，退出码 {code}（{DescribeAria2cExitCode(code)}），目标: {path}");
+            {
+                var message = $"aria2c 下载失败，退出码 {code}（{DescribeAria2cExitCode(code)}），目标: {path}";
+                if (code is 2 or 3 or 4 or 5 or 6 or 8 or 19 or 22 or 23 or 24 or 29)
+                    throw new DownloadTransportException(message);
+                throw new InvalidOperationException(message);
+            }
         }
         finally
         {
@@ -112,7 +116,7 @@ static class BBDownAria2c
         1 => "未知错误",
         2 => "超时",
         3 => "资源不存在（如 HTTP 404）",
-        4 => "达到最大重试次数",
+        4 => "达到资源不存在的错误次数上限",
         5 => "因下载速度过慢被中止",
         6 => "网络问题",
         7 => "存在未完成的下载",
