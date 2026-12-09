@@ -460,8 +460,12 @@ internal static class BBDownDownloadUtil
             try
             {
                 using var progress = new ProgressBar(config.RelatedTask);
+                // 总长已知时发闭区间 Range（bytes=N-<total-1>）：海外源 akamaized.net 拒绝开放区间
+                // bytes=N-（403），闭区间才放行。总长未知（0）时仍用开放区间。每轮按当前 fileSize
+                // 计算，权威总长修正（RemoteSizeMismatchException）后的重试用修正值。
+                long? toPosition = fileSize > 0 ? fileSize - 1 : null;
                 long written = await RangeDownloadToTmpAsync(new RangeDownloadRequest(
-                    0, url, tmpName, 0, null,
+                    0, url, tmpName, 0, toPosition,
                     (_, downloaded, total) => progress.Report((double)downloaded / total, downloaded),
                     IfRange: resumeIfRange, ExpectedTotalSize: fileSize), token);
                 // 移动最终路径前验证总长度：探测到的远端大小 > 0 时，临时文件必须与之一致。
@@ -1174,32 +1178,62 @@ internal static class BBDownDownloadUtil
         }
     }
 
+    /// <summary>探测请求的形态，按顺序尝试（见 <see cref="GetFileSizeAndHeadersAsync"/>）。</summary>
+    internal enum SizeProbeKind
+    {
+        /// <summary>HEAD：不传输响应体，连接可直接回池。</summary>
+        Head,
+        /// <summary>GET + <c>Range: bytes=0-0</c>：总长取自 206 Content-Range 尾段。</summary>
+        RangedGet,
+        /// <summary>不带 Range 的 GET：最后兜底，总长取自 Content-Length。</summary>
+        PlainGet,
+    }
+
+    internal static readonly SizeProbeKind[] SizeProbeOrder = [SizeProbeKind.Head, SizeProbeKind.RangedGet, SizeProbeKind.PlainGet];
+
+    /// <summary>
+    /// 从探测响应读取资源总长：206 只认 Content-Range 尾段（其 Content-Length 只是分片
+    /// 长度，如 bytes=0-0 时为 1，绝不能当总长）；200 / HEAD 用 Content-Length。
+    /// 无法确认时返回 0。
+    /// </summary>
+    internal static long ReadProbeTotalSize(HttpStatusCode status, HttpContentHeaders contentHeaders)
+    {
+        if (status == HttpStatusCode.PartialContent)
+            return contentHeaders.ContentRange is { HasLength: true, Length: { } total } ? total : 0;
+        return contentHeaders.ContentLength ?? 0;
+    }
+
     private static async Task<(long size, HttpResponseHeaders? headers, HttpContentHeaders? contentHeaders)> GetFileSizeAndHeadersAsync(string url, CancellationToken token = default)
     {
         // HEAD 优先：媒体 CDN 普遍支持 HEAD，不传输响应体，连接可直接归还连接池。
-        // 此前用 GET + ResponseHeadersRead 又不消费响应体，连接会被关闭无法复用
-        //（"响应体未消费弃连接"）。HEAD 失败（405/403 等）或未返回 Content-Length 时
-        // 回退 GET，保证返回的 size 是权威值（不因 HEAD 行为差异误判为 0 而退化单线程）。
-        for (int attempt = 0; attempt < 2; attempt++)
+        // HEAD 失败或未声明长度时回退 GET bytes=0-0（单字节，总长取 Content-Range 尾段），
+        // 最后才是不带 Range 的 GET。海外源 upos-hz-mirrorakam.akamaized.net 实测只接受
+        // 闭区间 Range：HEAD、无 Range 的 GET、开放区间 bytes=N- 一律 403；镜像
+        // upos-sz-mirrorcosov 对 HEAD/无 Range GET 返回 567。此前只有 HEAD → 无 Range GET
+        // 两步，两步都被拒，探测直接抛 403，替换 host 后回退原地址的路径因此永远失败。
+        for (int i = 0; i < SizeProbeOrder.Length; i++)
         {
-            var method = attempt == 0 ? HttpMethod.Head : HttpMethod.Get;
+            var kind = SizeProbeOrder[i];
+            bool isLast = i == SizeProbeOrder.Length - 1;
             try
             {
-                using var httpRequestMessage = new HttpRequestMessage(method, url);
+                using var httpRequestMessage = new HttpRequestMessage(kind == SizeProbeKind.Head ? HttpMethod.Head : HttpMethod.Get, url);
                 ApplyMediaRequestHeaders(httpRequestMessage, url);
-                httpRequestMessage.RequestUri = new(url);
+                if (kind == SizeProbeKind.RangedGet) httpRequestMessage.Headers.Range = new(0, 0);
                 using var response = (await HTTPUtil.MediaDownloadClient.SendAsync(httpRequestMessage, HttpCompletionOption.ResponseHeadersRead, token)).EnsureSuccessStatusCode();
-                long totalSizeBytes = response.Content.Headers.ContentLength ?? 0;
-                if (method == HttpMethod.Head && totalSizeBytes <= 0)
-                    continue; // HEAD 未声明长度：部分 CDN 对 HEAD 不返回 Content-Length，回退 GET 再探测
+                long totalSizeBytes = ReadProbeTotalSize(response.StatusCode, response.Content.Headers);
+                // 未声明长度（部分 CDN 对 HEAD 不给 Content-Length；Content-Range 为 bytes 0-0/*）：
+                // 换下一种探测再试；最后一种仍未知时按 0（未知）返回，交下载路径处理。
+                if (totalSizeBytes <= 0 && !isLast)
+                    continue;
                 return (totalSizeBytes, response.Headers, response.Content.Headers);
             }
-            catch (HttpRequestException) when (method == HttpMethod.Head)
+            catch (HttpRequestException) when (!isLast)
             {
-                // HEAD 不被支持（405/403 等）：回退 GET（GET 仍失败时异常向上抛出）
+                // 本形态被拒（405/403/567 等）：换下一种（最后一种仍失败时异常向上抛出）
             }
         }
-        // 仅当 GET 也失败时不可达（GET 异常会向上抛出）；此处为编译器兜底
+        // 不可达（最后一种探测要么返回、要么抛出）；此处为编译器兜底
         return (0, null, null);
     }
 

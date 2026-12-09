@@ -6,9 +6,10 @@ using static BBDown.Core.Entity.Entity;
 namespace BBDown.Tests;
 
 /// <summary>
-/// HandlePcdn 替换 host 后的 404 回退：替换目标（备用镜像/手动 CDN）不承载某些内容时，
-/// 下载必须改用替换前的原始地址重试一次，而不是让整页下载失败。生产实测：大会员影片的
-/// APP 接口流被换成 upos-sz-mirrorcoso1.bilivideo.com 后整片 404，且页面级重试每轮都
+/// HandlePcdn 替换 host 后的回退：替换目标（备用镜像/手动 CDN）拒绝或无法提供某条流时，
+/// 下载必须改用替换前的原始地址重试一次，而不是让整页下载失败。生产实测：
+/// upos-sz-mirrorcoso1.bilivideo.com 对 2021 年旧稿件与大会员影片整片 404；
+/// upos-sz-mirrorhw 302 到 PCDN 主机（媒体客户端不跟随重定向）；页面级重试每轮都
 /// 重新替换、永不恢复，最终"共 1 个分P下载失败"。
 /// </summary>
 public class DownloadHostFallbackTests
@@ -16,15 +17,20 @@ public class DownloadHostFallbackTests
     private const string OriginalHost = "cn-bj-fx-01-01.bilivideo.com";
     private const string BackupHost = "upos-sz-mirrorcoso1.bilivideo.com";
 
-    private static HttpRequestException NotFound() =>
-        new("Response status code does not indicate success: 404 (Not Found).", null, HttpStatusCode.NotFound);
+    private static HttpRequestException NotFound() => Status(HttpStatusCode.NotFound);
+
+    private static HttpRequestException Status(HttpStatusCode status) =>
+        new($"Response status code does not indicate success: {(int)status}.", null, status);
+
+    private static bool Fallback(Exception ex, CancellationToken token = default)
+        => DownloadPageExecutor.ShouldFallbackToOriginalHost(
+            $"https://{OriginalHost}/v.m4s", $"https://{BackupHost}/v.m4s", ex, token);
 
     // ---------- 回退判定真值矩阵 ----------
 
     [Fact]
     public void Fallback_NotFound_AndHostWasReplaced()
-        => Assert.True(DownloadPageExecutor.ShouldFallbackToOriginalHost(
-            $"https://{OriginalHost}/v.m4s", $"https://{BackupHost}/v.m4s", NotFound()));
+        => Assert.True(Fallback(NotFound()));
 
     [Fact]
     public void Fallback_NotFound_ButHostUnchanged()
@@ -36,23 +42,42 @@ public class DownloadHostFallbackTests
         => Assert.False(DownloadPageExecutor.ShouldFallbackToOriginalHost(
             null, $"https://{BackupHost}/v.m4s", NotFound()));
 
-    [Fact]
-    public void Fallback_OtherStatus_NoFallback()
-        => Assert.False(DownloadPageExecutor.ShouldFallbackToOriginalHost(
-            $"https://{OriginalHost}/v.m4s", $"https://{BackupHost}/v.m4s",
-            new HttpRequestException("server error", null, HttpStatusCode.InternalServerError)));
+    /// <summary>
+    /// 任意 HTTP 状态都回退：403（签名/鉴权不认替换后的主机）、302（镜像跳 PCDN，媒体
+    /// 客户端不跟随）、500/567（镜像故障，下载层自身重试已耗尽）。
+    /// </summary>
+    [Theory]
+    [InlineData(403)]
+    [InlineData(302)]
+    [InlineData(500)]
+    [InlineData(567)]
+    public void Fallback_AnyHttpStatus_AndHostWasReplaced(int status)
+        => Assert.True(Fallback(Status((HttpStatusCode)status)));
 
+    /// <summary>连接/DNS 失败（无状态码）：镜像下线或不可达，同样回退。</summary>
     [Fact]
-    public void Fallback_NoStatusCode_NoFallback()
-        => Assert.False(DownloadPageExecutor.ShouldFallbackToOriginalHost(
-            $"https://{OriginalHost}/v.m4s", $"https://{BackupHost}/v.m4s",
-            new HttpRequestException("connection reset")));
+    public void Fallback_ConnectionFailure_AndHostWasReplaced()
+        => Assert.True(Fallback(new HttpRequestException("connection refused")));
 
+    /// <summary>HttpClient 超时（TaskCanceledException 且用户未取消）：镜像黑洞，回退。</summary>
+    [Fact]
+    public void Fallback_HttpClientTimeout_AndHostWasReplaced()
+        => Assert.True(Fallback(new TaskCanceledException("timeout")));
+
+    /// <summary>用户取消不回退：取消必须原样上抛，不能被"换个地址再试"吞掉。</summary>
+    [Fact]
+    public void Fallback_UserCancelled_NoFallback()
+    {
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        Assert.False(Fallback(new TaskCanceledException("cancelled"), cts.Token));
+        Assert.False(Fallback(NotFound(), cts.Token));
+    }
+
+    /// <summary>本地 IO 失败（磁盘满等）不回退：换地址也无济于事。</summary>
     [Fact]
     public void Fallback_NonHttpException_NoFallback()
-        => Assert.False(DownloadPageExecutor.ShouldFallbackToOriginalHost(
-            $"https://{OriginalHost}/v.m4s", $"https://{BackupHost}/v.m4s",
-            new IOException("disk")));
+        => Assert.False(Fallback(new IOException("disk")));
 
     // ---------- 页面下载编排接线 ----------
 
@@ -107,14 +132,34 @@ public class DownloadHostFallbackTests
         Assert.Equal(new[] { $"https://{OriginalHost}/v.m4s" }, urls);
     }
 
-    /// <summary>替换后遇到的非 404 失败（可能瞬时）不触发回退，交既有重试路径。</summary>
+    /// <summary>
+    /// 替换目标 403（实测 BV1R5411A7ff：镜像拒绝、原地址可下）：同样按轨回退原地址并成功。
+    /// </summary>
     [Fact]
-    public async Task ReplacedHostNon404_NoFallback()
+    public async Task ReplacedHost403_FallsBackToOriginal_PerTrack_AndSucceeds()
     {
-        var (executor, context, urls) = BuildPage(_ =>
-            new HttpRequestException("server error", null, HttpStatusCode.InternalServerError));
+        var (executor, context, urls) = BuildPage(url =>
+            url.Contains(BackupHost, StringComparison.Ordinal) ? Status(HttpStatusCode.Forbidden) : null);
 
-        await Assert.ThrowsAsync<HttpRequestException>(() => executor.DownloadDashPageAsync(context, 0, 0));
+        var result = await executor.DownloadDashPageAsync(context, 0, 0);
+
+        Assert.True(result);
+        Assert.Equal(new[]
+        {
+            $"https://{BackupHost}/v.m4s",
+            $"https://{OriginalHost}/v.m4s",
+            $"https://{BackupHost}/a.m4s",
+            $"https://{OriginalHost}/a.m4s",
+        }, urls);
+    }
+
+    /// <summary>替换后遇到本地 IO 失败：不回退（换地址无济于事），只尝试一次并上抛。</summary>
+    [Fact]
+    public async Task ReplacedHostLocalIoFailure_NoFallback()
+    {
+        var (executor, context, urls) = BuildPage(_ => new IOException("disk full"));
+
+        await Assert.ThrowsAsync<IOException>(() => executor.DownloadDashPageAsync(context, 0, 0));
 
         Assert.Equal(new[] { $"https://{BackupHost}/v.m4s" }, urls);
     }

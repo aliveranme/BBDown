@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Net;
 using System.Net.Http;
 using System.Text.Json;
 using System.Threading;
@@ -103,8 +102,8 @@ internal sealed class DownloadPageExecutor
         Logger.Log("已选择的流:");
         _services.PrintSelectedTrackInfo(selectedVideo, selectedAudio, page.dur);
 
-        // 记录替换前的原始地址：HandlePcdn 换成备用/自定义 host 后若目标返回 404
-        //（镜像 CDN 不承载该内容，实测大会员影片整片命中），下载阶段回退到原地址重试。
+        // 记录替换前的原始地址：HandlePcdn 换成备用/自定义 host 后若目标拒绝或无法提供该流
+        //（镜像 CDN 不承载该内容、302 到 PCDN、镜像下线等），下载阶段回退到原地址重试。
         var originalVideoUrl = selectedVideo?.baseUrl;
         var originalAudioUrl = selectedAudio?.baseUrl;
 
@@ -351,11 +350,13 @@ internal sealed class DownloadPageExecutor
     }
 
     /// <summary>
-    /// 下载单个轨道；若 HandlePcdn 替换过 host 且替换后的地址返回 404，回退到替换前的
-    /// 原始地址重试一次。备用镜像/手动指定的 CDN 不承载某些内容（实测大会员影片在
-    /// backup host 上整片 404），替换反而把原本可下载的流换坏，且页面级重试每轮都会
-    /// 重新替换、永不恢复。仅"确实被替换过 + 确为 404"时回退一次；原地址同样失败时
-    /// 异常按原路径向上传播，交既有重试/失败处理。
+    /// 下载单个轨道；若 HandlePcdn 替换过 host 且替换后的服务器拒绝/无法提供该流，回退到
+    /// 替换前的原始地址（播放接口返回的权威地址）重试一次。替换只是 BBDown 的偏好：
+    /// 备用镜像覆盖不全（实测 upos-sz-mirrorcoso1 对热门新视频可用，对 2021 年的旧稿件
+    /// 整片 404；大会员影片同样整片 404），部分镜像 302 到不受信任的 PCDN 主机（媒体客户端
+    /// 不跟随重定向），镜像下线时连接直接失败。页面级重试每轮都会重新替换、永不恢复，
+    /// 所以不论是哪种 HTTP 层失败都应回退原地址。只回退一次；原地址同样失败时异常按
+    /// 原路径向上传播，交既有重试/失败处理。
     /// </summary>
     private async Task DownloadTrackWithHostFallbackAsync(
         string? originalUrl,
@@ -367,18 +368,29 @@ internal sealed class DownloadPageExecutor
         {
             await _services.DownloadTrackAsync(currentUrl, filePath, context.DownloadConfig, context.CancellationToken);
         }
-        catch (Exception ex) when (ShouldFallbackToOriginalHost(originalUrl, currentUrl, ex))
+        catch (Exception ex) when (ShouldFallbackToOriginalHost(originalUrl, currentUrl, ex, context.CancellationToken))
         {
-            Logger.LogWarn($"替换后的服务器({DescribeHost(currentUrl)})返回404，改用原始地址({DescribeHost(originalUrl!)})重新下载……");
+            Logger.LogWarn($"替换后的服务器({DescribeHost(currentUrl)})下载失败({DescribeFailure(ex)})，改用原始地址({DescribeHost(originalUrl!)})重新下载……");
             await _services.DownloadTrackAsync(originalUrl!, filePath, context.DownloadConfig, context.CancellationToken);
         }
     }
 
-    /// <summary>回退条件：确为 HTTP 404，且地址确实被 HandlePcdn 替换过（前后不同）。</summary>
-    internal static bool ShouldFallbackToOriginalHost(string? originalUrl, string currentUrl, Exception ex)
-        => ex is HttpRequestException { StatusCode: HttpStatusCode.NotFound }
+    /// <summary>
+    /// 回退条件：地址确实被 HandlePcdn 替换过（前后不同），且失败属于"该服务器不行"——
+    /// 任意 <see cref="HttpRequestException"/>（4xx/5xx/未跟随的 3xx，或连接/DNS 失败），
+    /// 或非用户取消的 <see cref="TaskCanceledException"/>（HttpClient 超时：镜像黑洞）。
+    /// 本地 IO 失败（磁盘满等）与用户取消不回退：换地址也无济于事。
+    /// </summary>
+    internal static bool ShouldFallbackToOriginalHost(
+        string? originalUrl, string currentUrl, Exception ex, CancellationToken cancellationToken = default)
+        => !cancellationToken.IsCancellationRequested
+           && ex is HttpRequestException or TaskCanceledException
            && originalUrl is not null
            && !string.Equals(originalUrl, currentUrl, StringComparison.Ordinal);
+
+    /// <summary>日志用失败描述：有 HTTP 状态码时给数字码，否则给异常类型。</summary>
+    private static string DescribeFailure(Exception ex)
+        => ex is HttpRequestException { StatusCode: { } status } ? ((int)status).ToString() : ex.GetType().Name;
 
     /// <summary>日志用主机名：URL 解析失败时原样返回（仅用于展示，不影响下载流程）。</summary>
     private static string DescribeHost(string url)

@@ -2,6 +2,17 @@
 
 本文件遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 规范，版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [Unreleased]
+
+### 修复
+
+- **替换下载服务器后回退原始地址时报 403**：海外源 `upos-hz-mirrorakam.akamaized.net` 只接受闭区间 Range，HEAD、不带 Range 的 GET 和开放区间 `bytes=N-` 都返回 403。大小探测原先只有 HEAD 和不带 Range 的 GET 两步，所以默认备用镜像 `upos-sz-mirrorcoso1` 对某条流返回 404（该镜像对旧稿件覆盖不全）后，回退原地址必然 403，整个分 P 下载失败。`--force-replace-host false` 直连该源时同样无法下载。现在探测依次尝试 HEAD、`Range: bytes=0-0`（总长取自 Content-Range）、不带 Range 的 GET；单线程下载在总长已知时也发送闭区间 Range。
+- **替换下载服务器后的回退不再只限 404**：替换后的服务器返回 403、未跟随的 3xx（如镜像跳转到 PCDN 主机）、5xx，或连接失败、超时时，同样改回原始地址重试一次。本地 IO 失败和用户取消不回退。
+
+### 工程与验证
+
+- 新增回归测试：在只接受闭区间 Range 的本地源上，多线程和单线程下载都能成功，且不再发出会被拒绝的请求；三种探测全部失败时保留 HTTP 状态码；探测总长从 206 Content-Range 尾段读取；回退判定覆盖 403、302、500、567、连接失败、超时、用户取消和本地 IO 失败。
+
 ## [1.7.11] - 2026-11-30
 
 ### 优化
