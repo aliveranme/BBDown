@@ -376,21 +376,23 @@ internal sealed class DownloadPageExecutor
     }
 
     /// <summary>
-    /// 回退条件：地址确实被 HandlePcdn 替换过（前后不同），且失败属于"该服务器不行"——
-    /// 任意 <see cref="HttpRequestException"/>（4xx/5xx/未跟随的 3xx，或连接/DNS 失败），
-    /// 或非用户取消的 <see cref="TaskCanceledException"/>（HttpClient 超时：镜像黑洞）。
-    /// 本地 IO 失败（磁盘满等）与用户取消不回退：换地址也无济于事。
+    /// 地址确实被替换过，且探测、内置下载器或 aria2c 遇到远端失败时回退。
+    /// 用户取消和本地文件错误按原路径传播。
     /// </summary>
     internal static bool ShouldFallbackToOriginalHost(
         string? originalUrl, string currentUrl, Exception ex, CancellationToken cancellationToken = default)
         => !cancellationToken.IsCancellationRequested
-           && ex is HttpRequestException or TaskCanceledException
+           && BBDownDownloadUtil.IsRemoteDownloadFailure(ex)
            && originalUrl is not null
            && !string.Equals(originalUrl, currentUrl, StringComparison.Ordinal);
 
     /// <summary>日志用失败描述：有 HTTP 状态码时给数字码，否则给异常类型。</summary>
     private static string DescribeFailure(Exception ex)
-        => ex is HttpRequestException { StatusCode: { } status } ? ((int)status).ToString() : ex.GetType().Name;
+    {
+        if (ex is DownloadTransportException { InnerException: HttpRequestException requestError })
+            ex = requestError;
+        return ex is HttpRequestException { StatusCode: { } status } ? ((int)status).ToString() : ex.GetType().Name;
+    }
 
     /// <summary>日志用主机名：URL 解析失败时原样返回（仅用于展示，不影响下载流程）。</summary>
     private static string DescribeHost(string url)

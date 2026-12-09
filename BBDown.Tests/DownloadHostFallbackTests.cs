@@ -1,5 +1,6 @@
 using System.Net;
 using BBDown;
+using BBDown.Core;
 using BBDown.Core.Entity;
 using static BBDown.Core.Entity.Entity;
 
@@ -12,6 +13,7 @@ namespace BBDown.Tests;
 /// upos-sz-mirrorhw 302 到 PCDN 主机（媒体客户端不跟随重定向）；页面级重试每轮都
 /// 重新替换、永不恢复，最终"共 1 个分P下载失败"。
 /// </summary>
+[Collection("PathLockCollection")]
 public class DownloadHostFallbackTests
 {
     private const string OriginalHost = "cn-bj-fx-01-01.bilivideo.com";
@@ -153,6 +155,37 @@ public class DownloadHostFallbackTests
         }, urls);
     }
 
+    [Fact]
+    public async Task ReplacedHostRange403_AfterSuccessfulProbe_FallsBackWithMultiThread()
+    {
+        const int size = 256 * 1024;
+        using var mirror = new DownloadSizeProbeTests.RangeProbeServer(
+            size, headLength: size, failureStatus: HttpStatusCode.Forbidden);
+        using var origin = new DownloadSizeProbeTests.RangeProbeServer(size);
+        var dir = DownloadSizeProbeTests.NewTempDir();
+        var target = Path.Combine(dir, "video.mp4");
+        var original = Config.Current;
+        try
+        {
+            Config.Apply(original with { MaxRetryCount = 1, RetryDelayMs = 0, ThreadSegmentSizeMb = 1 });
+            var (executor, context, urls) = BuildPage((url, token) =>
+                BBDownDownloadUtil.MultiThreadDownloadAndMergeAsync(
+                    new Uri(url).Host == BackupHost ? mirror.Url : origin.Url,
+                    target, new BBDownDownloadUtil.DownloadConfig { MultiThread = true }, token));
+            context.ParsedResult.AudioTracks.Clear();
+
+            Assert.True(await executor.DownloadDashPageAsync(context, 0, 0));
+            Assert.Equal(new[] { $"https://{BackupHost}/v.m4s", $"https://{OriginalHost}/v.m4s" }, urls);
+            Assert.Equal(new[] { "HEAD", $"GET bytes=0-{size - 1}" }, mirror.Requests);
+            Assert.Equal(origin.PayloadHash, TestHash.ComputeSha256Hex(await File.ReadAllBytesAsync(target)));
+        }
+        finally
+        {
+            Config.Apply(original);
+            Directory.Delete(dir, true);
+        }
+    }
+
     /// <summary>替换后遇到本地 IO 失败：不回退（换地址无济于事），只尝试一次并上抛。</summary>
     [Fact]
     public async Task ReplacedHostLocalIoFailure_NoFallback()
@@ -198,9 +231,18 @@ public class DownloadHostFallbackTests
         };
     }
 
-    /// <summary>构造最小的 DASH 分P下载环境：单条视频轨 + 单条音频轨，SkipMux 使流程止于下载。</summary>
     private static (DownloadPageExecutor Executor, PageExecutionContext Context, List<string> Urls) BuildPage(
         Func<string, Exception?> failFor,
+        bool forceReplace = true)
+        => BuildPage((url, _) =>
+        {
+            var ex = failFor(url);
+            return ex is null ? Task.CompletedTask : Task.FromException(ex);
+        }, forceReplace);
+
+    /// <summary>构造最小的 DASH 分P下载环境：单条视频轨 + 单条音频轨，SkipMux 使流程止于下载。</summary>
+    private static (DownloadPageExecutor Executor, PageExecutionContext Context, List<string> Urls) BuildPage(
+        Func<string, CancellationToken, Task> downloadTrack,
         bool forceReplace = true)
     {
         var video = new Video { id = "v", dfn = "1080P", baseUrl = $"https://{OriginalHost}/v.m4s", codecs = "HEVC" };
@@ -235,11 +277,10 @@ public class DownloadHostFallbackTests
                 if (v is not null) v.baseUrl = SwapHost(v.baseUrl, opts.UposHost);
                 if (a is not null) a.baseUrl = SwapHost(a.baseUrl, opts.UposHost);
             },
-            DownloadTrackAsync = (url, _, _, _) =>
+            DownloadTrackAsync = (url, _, _, token) =>
             {
                 urls.Add(url);
-                var ex = failFor(url);
-                return ex is null ? Task.CompletedTask : Task.FromException(ex);
+                return downloadTrack(url, token);
             },
             DecryptDrmAsync = (_, _, _, _, _) => Task.CompletedTask,
         };

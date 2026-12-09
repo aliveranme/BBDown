@@ -98,8 +98,8 @@
 ### Q12: 下载报 403 或 404 或提示替换后的服务器下载失败？
 
 - **原因**：`--force-replace-host` 默认开启，BBDown 会把下载地址换到备用镜像 `upos-sz-mirrorcoso1.bilivideo.com`（指定 `--upos-host` 时换到该主机）。镜像覆盖不全：热门新视频通常可用，部分旧稿件和大会员影片会返回 404；有的镜像会 302 到 PCDN 主机，BBDown 出于凭据安全不跟随媒体重定向。
-- **当前行为**：替换后的服务器返回任何 HTTP 错误、跳转或连接失败时，日志会显示 `替换后的服务器(...)下载失败(状态码)，改用原始地址(...)重新下载……`，随后用播放接口返回的原始地址重试一次。这条是提示，不是错误。
-- **海外网络**：原始地址常为 `upos-hz-mirrorakam.akamaized.net`。该源只接受闭区间 Range，HEAD、不带 Range 的 GET 和 `bytes=N-` 都返回 403。1.7.11 及更早版本因此在回退时报 `403, Forbidden`，`--force-replace-host false` 也无法下载，请升级到更新版本。
+- **当前行为**：替换后的服务器在探测或下载阶段返回 HTTP 错误、未跟随的跳转，或发生连接、响应读取故障时，BBDown 会提示并用原始地址重试一次。使用 `--use-aria2c` 时，aria2c 报告的网络及远端错误也会触发回退。
+- **海外网络**：部分稿件的原始地址为 `upos-hz-mirrorakam.akamaized.net`。该源可能只接受闭区间 Range，1.7.11 及更早版本在回退或直连时可能遇到 `403, Forbidden`。新版支持闭区间探测和下载。单线程的闭区间响应如果缺少资源总长，会改用开放区间验证文件完整性。
 - **仍然失败**：用 `--upos-host` 换一个镜像，例如 `upos-sz-mirrorali.bilivideo.com`；或加 `--force-replace-host false` 直接使用原始地址。
 
 ---

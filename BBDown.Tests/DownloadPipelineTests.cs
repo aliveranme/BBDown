@@ -386,7 +386,7 @@ public class DownloadPipelineTests
             {
                 Config.Apply(Config.Current with { ThreadSegmentSizeMb = 1 }); // 1MB 分片 → 1 个分片
                 // 服务器始终从错误偏移返回（即使请求从 0 开始）：下载必须失败，而非产出损坏文件
-                await Assert.ThrowsAsync<IOException>(() =>
+                await Assert.ThrowsAsync<DownloadTransportException>(() =>
                     BBDownDownloadUtil.MultiThreadDownloadAndMergeAsync(
                         $"http://127.0.0.1:{server.Port}/file", target, config, CancellationToken.None));
             }
@@ -1019,7 +1019,7 @@ public class DownloadPipelineTests
             var target = Path.Combine(dir, "stalled.mp4");
             try
             {
-                var ex = await Assert.ThrowsAsync<IOException>(() =>
+                var ex = await Assert.ThrowsAsync<DownloadTransportException>(() =>
                     BBDownDownloadUtil.DownloadFileAsync(
                         $"http://127.0.0.1:{server.Port}/file", target,
                         new BBDownDownloadUtil.DownloadConfig(), CancellationToken.None));

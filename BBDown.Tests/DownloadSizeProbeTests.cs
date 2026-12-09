@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using BBDown;
@@ -20,7 +21,7 @@ public class DownloadSizeProbeTests
     [Fact]
     public async Task MultiThread_ClosedRangeOnlyOrigin_ProbesViaRangedGet_AndSucceeds()
     {
-        using var server = new ClosedRangeOnlyServer(PayloadSize);
+        using var server = new RangeProbeServer(PayloadSize);
         var dir = NewTempDir();
         var target = Path.Combine(dir, "video.mp4");
         var original = Config.Current.ThreadSegmentSizeMb;
@@ -46,7 +47,7 @@ public class DownloadSizeProbeTests
     [Fact]
     public async Task SingleThread_ClosedRangeOnlyOrigin_SendsClosedRange_AndSucceeds()
     {
-        using var server = new ClosedRangeOnlyServer(PayloadSize);
+        using var server = new RangeProbeServer(PayloadSize);
         var dir = NewTempDir();
         var target = Path.Combine(dir, "video.mp4");
         try
@@ -65,6 +66,40 @@ public class DownloadSizeProbeTests
         }
     }
 
+    [Theory]
+    [InlineData(PayloadSize)]
+    [InlineData(PayloadSize / 4)]
+    public async Task SingleThread_ClosedRangeWithUnknownTotal_VerifiesWithOpenRange(int headLength)
+    {
+        using var server = new RangeProbeServer(PayloadSize, headLength: headLength, omitTotal: true);
+        var dir = NewTempDir();
+        var target = Path.Combine(dir, "video.mp4");
+        var original = Config.Current;
+        try
+        {
+            Config.Apply(original with { MaxRetryCount = 1, RetryDelayMs = 0 });
+            var download = BBDownDownloadUtil.DownloadFileAsync(
+                server.Url, target, new BBDownDownloadUtil.DownloadConfig(), CancellationToken.None);
+
+            if (headLength == PayloadSize)
+            {
+                await download;
+                Assert.Equal(server.PayloadHash, TestHash.ComputeSha256Hex(await File.ReadAllBytesAsync(target)));
+            }
+            else
+            {
+                await Assert.ThrowsAsync<IOException>(() => download);
+                Assert.False(File.Exists(target));
+            }
+            Assert.Equal(new[] { "HEAD", $"GET bytes=0-{headLength - 1}", "GET bytes=0-" }, server.Requests);
+        }
+        finally
+        {
+            Config.Apply(original);
+            Directory.Delete(dir, true);
+        }
+    }
+
     /// <summary>
     /// 三种探测形态全部被拒时，最后一种的异常（含状态码）原样抛出：页面层的 host 回退
     /// 依赖 HttpRequestException.StatusCode 判定，不能被吞成 0 长度或包装成别的异常。
@@ -72,7 +107,7 @@ public class DownloadSizeProbeTests
     [Fact]
     public async Task Probe_AllKindsRejected_PropagatesStatusCode()
     {
-        using var server = new ClosedRangeOnlyServer(PayloadSize, notFound: true);
+        using var server = new RangeProbeServer(PayloadSize, failureStatus: HttpStatusCode.NotFound);
         var dir = NewTempDir();
         try
         {
@@ -134,7 +169,7 @@ public class DownloadSizeProbeTests
         return headers;
     }
 
-    private static string NewTempDir()
+    internal static string NewTempDir()
     {
         var dir = Path.Combine(Path.GetTempPath(), "bbdown-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
@@ -142,15 +177,17 @@ public class DownloadSizeProbeTests
     }
 
     /// <summary>
-    /// 模拟 akamaized.net 海外源：HEAD、无 Range 的 GET、开放区间 Range 返回 403，
-    /// 只有闭区间 Range 返回 206。notFound=true 时所有请求返回 404（资源不存在的镜像）。
+    /// 默认模拟只接受闭区间的海外源。提供 HEAD 长度时，同时接受开放区间。
+    /// 可指定 GET 失败状态或省略 206 的总长，覆盖镜像和占位长度的情形。
     /// </summary>
-    private sealed class ClosedRangeOnlyServer : IDisposable
+    internal sealed class RangeProbeServer : IDisposable
     {
         private readonly HttpListener _listener = new();
         private readonly CancellationTokenSource _cts = new();
         private readonly byte[] _payload;
-        private readonly bool _notFound;
+        private readonly int? _headLength;
+        private readonly bool _omitTotal;
+        private readonly HttpStatusCode? _failureStatus;
         private readonly ConcurrentQueue<string> _requests = new();
         private readonly Task _loop;
         private int _rejectedGets;
@@ -161,12 +198,14 @@ public class DownloadSizeProbeTests
         /// <summary>被 403 拒绝的 GET 次数（无 Range / 开放区间）：修复后的下载路径不应再发出。</summary>
         public int RejectedGets => Volatile.Read(ref _rejectedGets);
 
-        public ClosedRangeOnlyServer(int size, bool notFound = false)
+        public RangeProbeServer(int size, int? headLength = null, bool omitTotal = false, HttpStatusCode? failureStatus = null)
         {
             _payload = new byte[size];
             new Random(23).NextBytes(_payload);
             PayloadHash = TestHash.ComputeSha256Hex(_payload);
-            _notFound = notFound;
+            _headLength = headLength;
+            _omitTotal = omitTotal;
+            _failureStatus = failureStatus;
             var prefix = $"http://127.0.0.1:{TestPort.Allocate()}/";
             Url = prefix + "file";
             _listener.Prefixes.Add(prefix);
@@ -194,29 +233,33 @@ public class DownloadSizeProbeTests
                 ? "HEAD"
                 : string.IsNullOrEmpty(range) ? "GET" : $"GET {range}");
 
-            if (_notFound)
+            if (ctx.Request.HttpMethod == "HEAD")
             {
-                resp.StatusCode = 404;
+                if (_headLength is { } headLength)
+                    resp.ContentLength64 = headLength;
+                else
+                    resp.StatusCode = (int)(_failureStatus ?? HttpStatusCode.Forbidden);
                 resp.Close();
                 return;
             }
 
             var bounds = string.IsNullOrEmpty(range) ? null : range.Replace("bytes=", "").Split('-');
-            bool closed = bounds is { Length: 2 } && bounds[0] != "" && bounds[1] != "";
-            if (ctx.Request.HttpMethod == "HEAD" || !closed)
+            bool acceptsRange = bounds is { Length: 2 } && bounds[0] != "" && (bounds[1] != "" || _headLength is not null);
+            if (_failureStatus is not null || !acceptsRange)
             {
-                if (ctx.Request.HttpMethod != "HEAD") Interlocked.Increment(ref _rejectedGets);
-                resp.StatusCode = 403;
+                Interlocked.Increment(ref _rejectedGets);
+                resp.StatusCode = (int)(_failureStatus ?? HttpStatusCode.Forbidden);
                 resp.Close();
                 return;
             }
 
             int from = int.Parse(bounds![0]);
-            int to = Math.Min(int.Parse(bounds[1]), _payload.Length - 1);
+            int to = string.IsNullOrEmpty(bounds[1]) ? _payload.Length - 1 : Math.Min(int.Parse(bounds[1]), _payload.Length - 1);
+            string total = _omitTotal ? "*" : _payload.Length.ToString(CultureInfo.InvariantCulture);
             int count = to - from + 1;
             resp.StatusCode = 206;
             resp.ContentLength64 = count;
-            resp.AddHeader("Content-Range", $"bytes {from}-{to}/{_payload.Length}");
+            resp.AddHeader("Content-Range", $"bytes {from}-{to}/{total}");
             await resp.OutputStream.WriteAsync(_payload.AsMemory(from, count), _cts.Token);
             resp.Close();
         }
