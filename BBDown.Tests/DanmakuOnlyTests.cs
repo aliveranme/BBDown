@@ -10,7 +10,14 @@ public class DanmakuOnlyTests
     {
         var pages = Enumerable.Range(1, 12).Select(i => new Page
         {
-            index = i, aid = "1", cid = (100 + i).ToString(), epid = "", title = $"part{i}", dur = 10, res = "", pubTime = 0
+            index = i,
+            aid = "1",
+            cid = (100 + i).ToString(),
+            epid = "",
+            title = $"part{i}",
+            dur = 10,
+            res = "",
+            pubTime = 0
         }).ToList();
         var info = new VInfo { Title = "series", Desc = "", Pic = "", PubTime = 0, PagesInfo = pages };
         var options = new MyOption { DanmakuOnly = true, ForceHttp = true };
