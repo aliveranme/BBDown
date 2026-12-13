@@ -14,7 +14,7 @@
 | :--- | :--- | :--- |
 | `-d, --download-danmaku` | `false` | 开启弹幕下载 |
 | `--download-danmaku-formats` | `xml,ass` | 指定下载的弹幕格式（支持 `xml,ass`） |
-| `--danmaku-only` | `false` | 仅下载弹幕，跳过音视频下载与混流 |
+| `--danmaku-only` | `false` | 直接通过 cid 获取弹幕，跳过播放地址解析。与 `--only-show-info` 同用时只展示流信息。轨道占位符（如 `<dfn>`）为空，文件名为空时使用 cid |
 | `--danmaku-filter` | *(无)* | 弹幕关键词黑名单过滤（逗号分隔） |
 | `--danmaku-filter-user` | *(无)* | 弹幕发送者 `midHash` 黑名单过滤（逗号分隔） |
 

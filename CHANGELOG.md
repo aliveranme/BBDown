@@ -2,6 +2,16 @@
 
 本文件遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 规范，版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [未发布]
+
+### 修复
+
+- 使用 `--danmaku-only` 时直接通过分 P 的 `cid` 下载弹幕，播放地址解析失败不再影响弹幕下载。与 `--only-show-info` 同用时仍只展示流信息。
+
+### 优化
+
+- 番剧接口仅提供试看或完全不可播放时，控制台会提示播放范围和排查方法。即使接口同时返回付费等限制原因，也会保留播放范围提示。
+
 ## [1.7.12] - 2026-12-09
 
 ### 修复

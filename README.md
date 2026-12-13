@@ -75,6 +75,7 @@ BBDown --help
 | `-I` | `--only-show-info` | 仅解析而不下载 |
 | `-i` | `--interactive` | 交互式选择清晰度和轨道，下载重试沿用所选项 |
 | `-d` | `--download-danmaku` | 下载弹幕 |
+| | `--danmaku-only` | 仅下载弹幕，跳过音视频流解析。与 `--only-show-info` 同用时只展示流信息 |
 | `-e` | `--encoding-priority` | 编码优先级（如 `hevc,av1,avc`） |
 | `-q` | `--dfn-priority` | 画质优先级 |
 | `-p` | `--select-page` | 选择分 P（如 `-p 1,3,5-10`） |
@@ -146,7 +147,7 @@ BBDown 会在开始下载前识别这种情况并中止，避免产出一个被�
 
 登录一个已为该 UP 主充电的账号（`BBDown login`）即可正常下载完整视频，不需要额外参数。
 
-番剧播放接口给出限制原因时，BBDown 会按该原因中止。接口明确标记为仅试看或不可播放时，也会中止。具体提示见[播放限制排查](docs/wiki/FAQ-and-Troubleshooting.md#q8-提示-存在播放限制接口返回不可播放但我账号有大会员网页也能正常播放)。
+番剧播放接口给出限制原因时，BBDown 会按该原因中止。接口明确标记为仅试看或不可播放时，控制台会提示播放范围和排查方法，然后中止。具体提示见[播放限制排查](docs/wiki/FAQ-and-Troubleshooting.md#q8-提示-存在播放限制接口返回不可播放但我账号有大会员网页也能正常播放)。
 
 BBDown 默认把 DASH 主音视频的下载地址换到备用镜像（`--force-replace-host`），或换到 `--upos-host` 指定的主机。探测或下载过程中遇到 HTTP、连接或响应读取错误时，会用播放接口给出的原始地址重试一次。部分海外媒体源需要闭区间 Range。单线程收到未声明总长的闭区间响应时，会改用开放区间验证下载。见[下载服务器排查](docs/wiki/FAQ-and-Troubleshooting.md#q12-下载报-403-或-404-或提示替换后的服务器下载失败)。
 

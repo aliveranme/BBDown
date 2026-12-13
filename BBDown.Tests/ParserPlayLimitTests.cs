@@ -21,6 +21,8 @@ public class ParserPlayLimitTests
     }
 
     [Theory]
+    [InlineData("AREA", "PLAY_NONE", "区域限制")]
+    [InlineData("VIP", "PLAY_PREVIEW", "需要大会员权限")]
     [InlineData("AREA_LIMIT", "PLAY_WHOLE", "区域限制")]
     [InlineData("PAY_LIMIT", "PLAY_WHOLE", "付费限制")]
     [InlineData("VIP_LIMIT", "PLAY_WHOLE", "需要大会员权限")]
@@ -56,6 +58,55 @@ public class ParserPlayLimitTests
     {
         using var doc = JsonDocument.Parse(json);
         Parser.ThrowIfPlayLimited(doc.RootElement); // 整片可播，不应抛异常
+    }
+
+    // PLAY_WHOLE 只写 Debug，正常响应不产生用户可见输出；试看/不可播要在控制台
+    // 讲清语义，而不是只抛一个上层 catch 后才可见的异常。limit_play_reason 与
+    // play_detail 同时出现（线上实测 PAY + PLAY_PREVIEW）时同样要提示。
+    [Theory]
+    [InlineData("PLAY_PREVIEW", "", "试看")]
+    [InlineData("PLAY_NONE", "", "完全不可播放")]
+    [InlineData("PLAY_PREVIEW", "PAY", "试看")]
+    public void ThrowIfPlayLimited_LogsScopeHintBeforeThrowing(string detail, string reason, string expected)
+    {
+        var json = $$"""
+        {
+            "result": {
+                "play_check": {
+                    "limit_play_reason": "{{reason}}",
+                    "play_detail": "{{detail}}"
+                }
+            }
+        }
+        """;
+        using var doc = JsonDocument.Parse(json);
+
+        var original = Console.Out;
+        using var captured = new StringWriter();
+        Console.SetOut(captured);
+        try
+        {
+            Assert.Throws<InvalidOperationException>(() => Parser.ThrowIfPlayLimited(doc.RootElement));
+        }
+        finally
+        {
+            Console.SetOut(original);
+        }
+
+        var output = captured.ToString();
+        Assert.Contains($"play_detail={detail}", output);
+        Assert.Contains(expected, output);
+    }
+
+    [Fact]
+    public void ThrowIfPlayLimited_ShortReasonCode_PrefixesLimit()
+    {
+        // 线上 limit_play_reason 的短码写法（PAY）应等价于 PAY_LIMIT，而不是落到通用文案。
+        const string json = """{"code":0,"result":{"play_check":{"limit_play_reason":"PAY","play_detail":"PLAY_PREVIEW"}}}""";
+        using var doc = JsonDocument.Parse(json);
+        var ex = Assert.Throws<InvalidOperationException>(() => Parser.ThrowIfPlayLimited(doc.RootElement));
+        Assert.Contains("付费限制", ex.Message);
+        Assert.Contains("limit_play_reason=PAY", ex.Message);
     }
 
     [Fact]

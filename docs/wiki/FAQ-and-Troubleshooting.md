@@ -59,17 +59,17 @@
 - **`v_voucher` 人机验证**：若错误信息为 `接口触发B站风控人机验证：playurl 返回 v_voucher 凭据`，说明 B 站对该播放请求要求人机验证（常见于短时间高频请求）。BBDown 会自动退避重试（默认 3 次）；持续出现时请稍后重试，或在浏览器打开对应视频完成人机验证后再运行。INTL 接口分两轮请求，若仅后一轮被风控，已解析到的轨道会保留并继续下载（日志中有 Warn 记录），不会整页失败。
 
 ### Q8: 提示 `存在播放限制，接口返回不可播放`，但我账号有大会员，网页也能正常播放？
-- BBDown 优先处理非空的 `limit_play_reason`（如 `AREA_LIMIT`、`PAY_LIMIT`、`VIP_LIMIT`、`TIME_LOCK`）。该字段为空时，按下表处理 `play_detail`。`play_detail` 缺失或为空时，读取 `result.play_video_type` 的 `whole`、`preview` 或 `none`，包括没有 `play_check` 的响应。
+- BBDown 优先处理非空的 `limit_play_reason`（如 `AREA_LIMIT`、`PAY_LIMIT`、`VIP_LIMIT`、`TIME_LOCK`）。若同时返回试看或不可播状态，控制台仍会提示播放范围。限制原因为空时，按下表处理 `play_detail`。`play_detail` 缺失或为空时，读取 `result.play_video_type` 的 `whole`、`preview` 或 `none`，包括没有 `play_check` 的响应。
 
   | `play_detail` | 含义 | BBDown 行为 |
   | --- | --- | --- |
   | `PLAY_WHOLE` | 整片可播（正常响应） | 放行，继续解析下载 |
-  | `PLAY_PREVIEW` | 只下发试看片段 | 报"仅提供试看片段"并中止 |
-  | `PLAY_NONE` | 对当前账号完全不可播放 | 报"完全不可播放"并中止 |
+  | `PLAY_PREVIEW` | 只下发试看片段 | 控制台 Warn 提示后抛出"仅提供试看片段"并中止 |
+  | `PLAY_NONE` | 对当前账号完全不可播放 | 控制台 Warn 提示后抛出"完全不可播放"并中止 |
 
 - **解决方案**：
   - 如果限制原因为空且 `play_detail=PLAY_WHOLE` 仍报错，请升级到 1.7.10 或更新版本。
-  - `PLAY_PREVIEW`：说明这份响应只给了试看片段。Web 模式用 `BBDown login` 确认登录态，TV/APP 模式检查对应的 `--access-token`，必要时开通大会员。
+  - `PLAY_PREVIEW`：说明这份响应只给了试看片段。Web 模式用 `BBDown login` 确认登录态，TV 模式用 `BBDown logintv` 登录，再检查会员权限。
   - `PLAY_NONE`：常见于未登录、内容已下架或受地区限制；换有权限的账号后重试。
 
 ---

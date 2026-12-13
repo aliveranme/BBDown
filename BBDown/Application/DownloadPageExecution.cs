@@ -41,11 +41,15 @@ internal sealed class PageExecutionContext
     internal required CancellationToken CancellationToken { get; init; }
 }
 
+internal delegate Task<bool?> DanmakuDownloader(
+    string savePath, Page page, MyOption options, BBDownDownloadUtil.DownloadConfig config,
+    BBDownDanmakuFormat[] formats, DownloadTask? relatedTask, CancellationToken token);
+
 internal sealed class DownloadPageExecutionServices
 {
     internal required string BackupHost { get; init; }
     internal required Func<string, string, Video?, Audio?, Page, int, string, long, string> FormatSavePath { get; init; }
-    internal required Func<string, Page, MyOption, BBDownDownloadUtil.DownloadConfig, BBDownDanmakuFormat[], DownloadTask?, CancellationToken, Task<bool?>> DownloadDanmakuAsync { get; init; }
+    internal required DanmakuDownloader DownloadDanmakuAsync { get; init; }
     internal required Func<string, string, Page, BBDownDownloadUtil.DownloadConfig, DownloadTask?, CancellationToken, Task<bool>> DownloadCoverOnlyAsync { get; init; }
     internal required Func<string, string, string, List<Subtitle>, DownloadTask?, bool, bool> TrySkipExistingOutput { get; init; }
     internal required Action<Video?, Audio?, int> PrintSelectedTrackInfo { get; init; }
