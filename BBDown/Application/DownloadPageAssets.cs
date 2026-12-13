@@ -176,10 +176,7 @@ internal partial class Program
 
         // aid 目录按稿件共享，仅清理空目录，保留中断的可续传分片和并发任务产物。
         var aidDir = PathUtil.ResolveWorkPath(page.aid);
-        if (Directory.Exists(aidDir) && Directory.GetFiles(aidDir).Length == 0)
-        {
-            try { Directory.Delete(aidDir, true); } catch (Exception ex) when (ExceptionPolicies.IsBestEffortFailure(ex)) { }
-        }
+        try { Directory.Delete(aidDir); } catch (Exception ex) when (ExceptionPolicies.IsBestEffortFailure(ex)) { }
 
         if (!danmakuProduced)
         {

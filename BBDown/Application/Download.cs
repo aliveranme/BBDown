@@ -181,6 +181,25 @@ internal partial class Program
             CancellationToken = cancellationToken,
         };
 
+    // 弹幕只依赖 cid。仅展示流信息时仍需解析 playurl，但不能写入弹幕文件。
+    internal static async Task<bool?> TryDownloadDanmakuOnlyAsync(
+        PageDownloadRequest request, string title, DanmakuDownloader download, CancellationToken token)
+    {
+        var job = request.Job;
+        if (!job.Options.DanmakuOnly || job.Options.OnlyShowInfo) return null;
+
+        var path = FormatSavePath(request.SavePathFormat, title, null, null, request.Page,
+            job.VideoInfo.PagesInfo.Count, job.ApiType, job.VideoInfo.PubTime);
+        // 没有轨道时 <dfn> 等为空。相对模板不能因此变成绝对路径，空文件名用 cid 区分分 P。
+        if (!Path.IsPathRooted(request.SavePathFormat) && Path.IsPathRooted(path))
+            path = path.TrimStart('/');
+        if (Path.GetFileName(path).Equals(".mp4", StringComparison.OrdinalIgnoreCase))
+            path = Path.Combine(Path.GetDirectoryName(path) ?? "", request.Page.cid + ".mp4");
+
+        return await download(PathUtil.ResolveWorkPath(path), request.Page, job.Options,
+            BuildDownloadConfig(request), job.DownloadDanmakuFormats, job.RelatedTask, token) ?? false;
+    }
+
     /// <summary>按当前任务选项组装分P下载配置（解析后下载与 danmaku-only 早退共用）。</summary>
     private static BBDownDownloadUtil.DownloadConfig BuildDownloadConfig(PageDownloadRequest request)
         => new()
@@ -264,19 +283,8 @@ internal partial class Program
                     subtitleInfo = pageAssets.SubtitleInfo;
                     if (pageAssets.EarlyResult.HasValue) return pageAssets.EarlyResult.Value;
 
-                    // --danmaku-only 只需 cid，弹幕 XML 不受播放权限约束（会员番剧无需大会员）：
-                    // 在解析播放地址之前就取弹幕。否则 playurl 因大会员限制失败、退而抓取的网页源码
-                    // 也取不到播放信息时，本分P会连带整集弹幕一起失败，还会打印与弹幕无关的轨道信息。
-                    // --only-show-info 仍以展示流信息为准（原行为：只解析、不产出弹幕）。
-                    if (request.Job.Options.DanmakuOnly && !request.Job.Options.OnlyShowInfo)
-                    {
-                        var danmakuSavePath = PathUtil.ResolveWorkPath(FormatSavePath(
-                            request.SavePathFormat, title, null, null,
-                            request.Page, pagesCount, request.Job.ApiType, pubTime));
-                        return await DownloadDanmakuAsync(
-                            danmakuSavePath, request.Page, request.Job.Options, BuildDownloadConfig(request),
-                            request.Job.DownloadDanmakuFormats, request.Job.RelatedTask, cancellationToken) ?? false;
-                    }
+                    var danmakuResult = await TryDownloadDanmakuOnlyAsync(request, title, DownloadDanmakuAsync, cancellationToken);
+                    if (danmakuResult.HasValue) return danmakuResult.Value;
 
                     //调用解析（默认携带 drm_tech_type=2；响应里的 is_drm 就是"是否 DRM"的判定来源，
                     // 取到 DRM 流后由下方 DownloadPageExecutor 自动走取钥解密，无需用户显式开关）
