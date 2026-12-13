@@ -59,6 +59,31 @@ public class ParserPlayLimitTests
     }
 
     [Fact]
+    public void ThrowIfPlayLimited_PreviewOnly_LogsHintBeforeThrowing()
+    {
+        const string json = """{"code":0,"result":{"play_check":{"limit_play_reason":"","play_detail":"PLAY_PREVIEW"}}}""";
+        using var doc = JsonDocument.Parse(json);
+
+        // 首个参数（PLAY_WHOLE）无用户可见输出；试看/不可播要在控制台讲清语义，
+        // 而不是只抛一个上层 catch 后才可见的异常。
+        var original = Console.Out;
+        var captured = new StringWriter();
+        Console.SetOut(captured);
+        try
+        {
+            Assert.Throws<InvalidOperationException>(() => Parser.ThrowIfPlayLimited(doc.RootElement));
+        }
+        finally
+        {
+            Console.SetOut(original);
+        }
+
+        var output = captured.ToString();
+        Assert.Contains("play_detail=PLAY_PREVIEW", output);
+        Assert.Contains("试看", output);
+    }
+
+    [Fact]
     public void ThrowIfPlayLimited_PreviewOnly_Throws()
     {
         const string json = """{"code":0,"result":{"play_check":{"limit_play_reason":"","play_detail":"PLAY_PREVIEW"}}}""";

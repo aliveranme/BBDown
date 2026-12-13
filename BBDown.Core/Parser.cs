@@ -943,18 +943,30 @@ public static partial class Parser
         if (!hasReason && string.IsNullOrWhiteSpace(detail))
             return;
 
+        // play_detail 的语义文案只有一份：控制台提示与异常消息共用，避免两处漂移。
+        string? scopeHint = !hasReason ? scope switch
+        {
+            PlayScope.Preview =>
+                "当前番剧/视频仅提供试看片段，接口不返回完整内容：请登录（Cookie / --use-tv-api 等凭据）并在需要时开通大会员",
+            PlayScope.None =>
+                "当前番剧/视频对当前账号完全不可播放：可能未登录、非大会员，或该内容已下架/受地区限制",
+            _ => null
+        } : null;
+
         var message = reason switch
         {
             "AREA_LIMIT" => "当前番剧/视频存在区域限制，接口返回不可播放",
             "PAY_LIMIT" => "当前番剧/视频存在付费限制，接口返回不可播放",
             "VIP_LIMIT" => "当前番剧/视频需要大会员权限，接口返回不可播放",
             "TIME_LOCK" => "当前番剧/视频尚未到可播放时间，接口返回不可播放",
-            _ when !hasReason && scope == PlayScope.Preview =>
-                "当前番剧/视频仅提供试看片段，接口不返回完整内容：请登录（Cookie / --access-token）并在需要时开通大会员",
-            _ when !hasReason && scope == PlayScope.None =>
-                "当前番剧/视频对当前账号完全不可播放：可能未登录、非大会员，或该内容已下架/受地区限制",
+            _ when scopeHint is not null => scopeHint,
             _ => "当前番剧/视频存在播放限制，接口返回不可播放"
         };
+
+        // 播放范围本身没有"原因"字段可读，先在控制台把接口到底给了什么讲清楚，
+        // 再抛出同一句话给上层（重试/跳过判定沿用异常消息）。
+        if (scopeHint is not null)
+            Logger.LogWarn($"play_check: play_detail={SanitizeServerText(detail)} — {scopeHint}");
 
         throw new InvalidOperationException($"{message} (limit_play_reason={SanitizeServerText(reason)}, play_detail={SanitizeServerText(detail)})");
     }

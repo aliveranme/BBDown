@@ -2,6 +2,12 @@
 
 本文件遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 规范，版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [未发布]
+
+### 优化
+
+- **播放范围提示提前到控制台**：`play_detail` 为 `PLAY_PREVIEW` / `PLAY_NONE` 时，先以 Warn 输出该取值的语义与可执行指引，再抛出同一句话中止；`PLAY_WHOLE` 仍然只写 Debug 日志，正常响应不产生用户可见输出。
+
 ## [1.7.12] - 2026-12-09
 
 ### 修复
