@@ -78,6 +78,12 @@ public class MyOption : CommandSettings
     [Description("仅下载弹幕")]
     public bool DanmakuOnly { get; set; }
 
+    [CommandOption("--danmaku-only-full")]
+    [Description("仅下载弹幕，逐段获取并合并")]
+    public bool DanmakuOnlyFull { get; set; }
+
+    internal bool IsDanmakuOnly => DanmakuOnly || DanmakuOnlyFull;
+
     [CommandOption("--cover-only")]
     [Description("仅下载封面")]
     public bool CoverOnly { get; set; }
