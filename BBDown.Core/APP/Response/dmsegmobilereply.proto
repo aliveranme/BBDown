@@ -1,0 +1,30 @@
+syntax = "proto2";
+option csharp_namespace = "BBDown.Core.Protobuf";
+
+// DmSegMobile：播放器实际使用的分段弹幕接口，每段覆盖 360 秒。
+// 采样版 https://comment.bilibili.com/{cid}.xml 只返回热门弹幕，
+// 逐段拉取本接口后合并才能拿到完整弹幕。
+// 只声明用得到的字段：未声明的字段落在 protobuf unknown fields，不影响解析。
+message DmSegMobileReq {
+    optional int64 pid = 1;
+    optional int64 oid = 2;
+    optional int32 type = 3;
+    optional int64 segment_index = 4;
+}
+
+message DanmakuElem {
+    optional int32 progress = 2;
+    optional int32 mode = 3;
+    optional int32 fontsize = 4;
+    optional uint32 color = 5;
+    optional string mid_hash = 6;
+    optional string content = 7;
+    optional int64 ctime = 8;
+    optional int32 pool = 11;
+    optional string id_str = 12;
+}
+
+message DmSegMobileReply {
+    repeated DanmakuElem elems = 1;
+    optional int32 state = 2;
+}

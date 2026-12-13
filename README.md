@@ -75,6 +75,8 @@ BBDown --help
 | `-I` | `--only-show-info` | 仅解析而不下载 |
 | `-i` | `--interactive` | 交互式选择清晰度和轨道，下载重试沿用所选项 |
 | `-d` | `--download-danmaku` | 下载弹幕 |
+| | `--danmaku-only` | 仅下载弹幕（采样版接口） |
+| | `--danmaku-only-full` | 仅下载弹幕，用分段接口拉取完整弹幕 |
 | `-e` | `--encoding-priority` | 编码优先级（如 `hevc,av1,avc`） |
 | `-q` | `--dfn-priority` | 画质优先级 |
 | `-p` | `--select-page` | 选择分 P（如 `-p 1,3,5-10`） |
@@ -316,7 +318,7 @@ BBDown -a --access-token "******" "https://www.bilibili.com/video/BV1qt4y1X7TW"
 
 配置文件中的下载 URL 可以放在选项前或后；命令行显式提供的 URL 和选项优先。
 
-> **弹幕说明**：`--download-danmaku-formats` 目前仅支持 `xml` 与 `ass` 两种格式（默认可写 `xml,ass`；B 站原生 protobuf 弹幕尚未实现）。`--danmaku-filter` / `--danmaku-filter-user` 仅在生成 ASS 弹幕时过滤关键词 / 发送者，XML 弹幕始终保留原始全量（XML 作存档、ASS 作过滤展示）。
+> **弹幕说明**：默认走采样版接口 `comment.bilibili.com/{cid}.xml`，只含热门弹幕；需要全量弹幕时加 `--danmaku-only-full`，它改用播放器分段接口（`DmSegMobile`）逐段拉取并合并，产物格式与过滤行为完全一致。`--download-danmaku-formats` 目前仅支持 `xml` 与 `ass` 两种格式（默认可写 `xml,ass`）。`--danmaku-filter` / `--danmaku-filter-user` 仅在生成 ASS 弹幕时过滤关键词 / 发送者，XML 弹幕始终保留原始全量（XML 作存档、ASS 作过滤展示）。
 
 ### 自定义输出文件名格式
 

@@ -89,6 +89,28 @@ public static class DanmakuUtil
     }
 
     /// <summary>
+    /// 按 B 站弹幕 XML 格式写出。完整模式的数据来自分段接口而非采样版 XML，
+    /// 但用户显式请求 <c>--download-danmaku-formats xml</c> 时产物必须存在，故由内存回写同构文件。
+    /// </summary>
+    public static async Task SaveAsXmlAsync(DanmakuItem[] danmakus, string outputPath)
+    {
+        var settings = new XmlWriterSettings { Async = true, Indent = true, Encoding = new UTF8Encoding(false) };
+        await using var stream = File.Create(outputPath);
+        await using var writer = XmlWriter.Create(stream, settings);
+        await writer.WriteStartDocumentAsync();
+        await writer.WriteStartElementAsync(null, "i", null);
+        foreach (var danmaku in danmakus)
+        {
+            await writer.WriteStartElementAsync(null, "d", null);
+            await writer.WriteAttributeStringAsync(null, "p", null, danmaku.P);
+            await writer.WriteStringAsync(danmaku.Content);
+            await writer.WriteEndElementAsync();
+        }
+        await writer.WriteEndElementAsync();
+        await writer.WriteEndDocumentAsync();
+    }
+
+    /// <summary>
     /// 保存为ASS字幕文件
     /// </summary>
     /// <param name="danmakus">弹幕</param>
@@ -227,6 +249,7 @@ public static class DanmakuUtil
     {
         public DanmakuItem(string[] attrs, string content)
         {
+            P = string.Join(',', attrs);
             DanmakuMode = attrs[1] switch
             {
                 "4" => POS_BOTTOM,
@@ -274,6 +297,9 @@ public static class DanmakuUtil
         }
         public string Content { get; set; } = "";
         // 弹幕内容
+        public string P { get; }
+        // 原始 p 属性（逗号分隔），供回写成弹幕 XML
+
         public string StartTime { get; set; } = "";
         // 出现时间
         public double Second { get; set; } = 0.00;

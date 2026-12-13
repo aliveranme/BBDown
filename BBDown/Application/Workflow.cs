@@ -39,7 +39,7 @@ internal partial class Program
         var encodingPriority = ParseEncodingPriority(myOption, out var firstEncoding);
         var dfnPriority = ParseDfnPriority(myOption);
 
-        bool downloadDanmaku = myOption.DownloadDanmaku || myOption.DanmakuOnly;
+        bool downloadDanmaku = myOption.DownloadDanmaku || myOption.DanmakuOnly || myOption.DanmakuOnlyFull;
         BBDownDanmakuFormat[] downloadDanmakuFormats = ParseDownloadDanmakuFormats(myOption);
 
         string input = myOption.Url;

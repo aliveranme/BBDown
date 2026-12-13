@@ -26,11 +26,14 @@ internal partial class Program
     {
         if (options.OnlyShowInfo) return ([], null);
 
+        // 两种"仅弹幕"模式都跳过封面/章节/字幕这些装饰性资源。
+        bool danmakuOnlyMode = options.DanmakuOnly || options.DanmakuOnlyFull;
+
         var workAidDir = PathUtil.ResolveWorkPath(page.aid);
         if (!Directory.Exists(workAidDir)) Directory.CreateDirectory(workAidDir);
 
         var coverPath = PathUtil.ResolveWorkPath($"{page.aid}/{page.aid}.jpg");
-        if (!options.SkipCover && !options.SubOnly && !File.Exists(coverPath) && !options.DanmakuOnly && !options.CoverOnly)
+        if (!options.SkipCover && !options.SubOnly && !File.Exists(coverPath) && !danmakuOnlyMode && !options.CoverOnly)
         {
             // 封面是装饰性资源：下载失败只降级为警告，不应进入页面重试循环。
             try
@@ -44,8 +47,8 @@ internal partial class Program
             }
         }
 
-        bool includeChapters = !options.SkipMux && !options.SubOnly && !options.DanmakuOnly && !options.CoverOnly;
-        bool includeSubtitles = !options.SkipSubtitle && !options.DanmakuOnly && !options.CoverOnly;
+        bool includeChapters = !options.SkipMux && !options.SubOnly && !danmakuOnlyMode && !options.CoverOnly;
+        bool includeSubtitles = !options.SkipSubtitle && !danmakuOnlyMode && !options.CoverOnly;
         if (includeChapters) Logger.LogDebug("尝试获取章节信息...");
         if (includeSubtitles) Logger.LogDebug("获取字幕...");
         var (points, subtitleInfo) = await SubUtil.GetPlayerMetadataAsync(
@@ -112,7 +115,7 @@ internal partial class Program
     }
 
     /// <summary>
-    /// 下载并处理弹幕。返回 null 表示继续常规视频下载；DanmakuOnly 模式返回产物是否成功。
+    /// 下载并处理弹幕。返回 null 表示继续常规视频下载；DanmakuOnly/DanmakuOnlyFull 模式返回产物是否成功。
     /// DASH 与 FLV 共用此路径，避免两处弹幕清理与产物登记逻辑发生漂移。
     /// </summary>
     private static async Task<bool?> DownloadDanmakuAsync(
@@ -126,10 +129,22 @@ internal partial class Program
     {
         var danmakuXmlPath = Path.ChangeExtension(savePath, ".xml");
         var danmakuAssPath = Path.ChangeExtension(savePath, ".ass");
-        Logger.Log("正在下载弹幕Xml文件");
-        var danmakuUrl = $"https://comment.bilibili.com/{page.cid}.xml";
-        await BBDownDownloadUtil.DownloadFileAsync(danmakuUrl, danmakuXmlPath, downloadConfig, cancellationToken);
-        var danmakus = DanmakuUtil.ParseXml(danmakuXmlPath);
+        DanmakuUtil.DanmakuItem[]? danmakus;
+        if (options.DanmakuOnlyFull)
+        {
+            Logger.Log("正在下载完整弹幕(分段接口)...");
+            danmakus = await DanmakuFetcher.FetchFullAsync(page.aid, page.cid, page.dur, cancellationToken);
+            if (downloadDanmakuFormats.Contains(BBDownDanmakuFormat.Xml) && danmakus.Length > 0)
+                await DanmakuUtil.SaveAsXmlAsync(danmakus, danmakuXmlPath);
+        }
+        else
+        {
+            Logger.Log("正在下载弹幕Xml文件");
+            var danmakuUrl = $"https://comment.bilibili.com/{page.cid}.xml";
+            await BBDownDownloadUtil.DownloadFileAsync(danmakuUrl, danmakuXmlPath, downloadConfig, cancellationToken);
+            danmakus = DanmakuUtil.ParseXml(danmakuXmlPath);
+        }
+
         if (danmakus == null)
         {
             Logger.Log("弹幕Xml解析失败, 删除Xml...");
@@ -160,7 +175,7 @@ internal partial class Program
             try { File.Delete(danmakuXmlPath); } catch (Exception ex) when (ExceptionPolicies.IsBestEffortFailure(ex)) { }
         }
 
-        if (!options.DanmakuOnly) return null;
+        if (!options.DanmakuOnly && !options.DanmakuOnlyFull) return null;
 
         bool danmakuProduced = false;
         if (downloadDanmakuFormats.Contains(BBDownDanmakuFormat.Xml) && File.Exists(danmakuXmlPath))
