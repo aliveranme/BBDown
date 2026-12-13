@@ -14,7 +14,7 @@
 | :--- | :--- | :--- |
 | `-d, --download-danmaku` | `false` | 开启弹幕下载 |
 | `--download-danmaku-formats` | `xml,ass` | 指定下载的弹幕格式（支持 `xml,ass`） |
-| `--danmaku-only` | `false` | 仅下载弹幕，跳过音视频下载与混流 |
+| `--danmaku-only` | `false` | 仅下载弹幕：不解析音视频流，也不下载音视频与混流。弹幕 XML 只依赖 cid，会员专享番剧无需大会员即可取到 |
 | `--danmaku-filter` | *(无)* | 弹幕关键词黑名单过滤（逗号分隔） |
 | `--danmaku-filter-user` | *(无)* | 弹幕发送者 `midHash` 黑名单过滤（逗号分隔） |
 

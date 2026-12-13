@@ -58,7 +58,7 @@ BBDown [选项] <URL或标识符>
 | | `--audio-ascending` | `bool (false)` | 音频流升序排列（最小文件体积优先） |
 | | `--video-only` | `bool (false)` | 仅下载视频流（不下载音频且不混流） |
 | | `--audio-only` | `bool (false)` | 仅输出音频，默认保存为 `.m4a` |
-| | `--danmaku-only` | `bool (false)` | 仅下载弹幕文件 |
+| | `--danmaku-only` | `bool (false)` | 仅下载弹幕文件（不解析音视频流，会员专享番剧无需大会员） |
 | | `--cover-only` | `bool (false)` | 仅下载封面图片 |
 | | `--sub-only` | `bool (false)` | 仅下载外挂字幕文件 |
 | `-d` | `--download-danmaku` | `bool (false)` | 开启弹幕下载（默认同时保存 XML 与 ASS 两种格式） |

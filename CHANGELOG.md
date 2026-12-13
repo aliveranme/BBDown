@@ -2,6 +2,12 @@
 
 本文件遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 规范，版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [Unreleased]
+
+### 修复
+
+- **`--danmaku-only` 不再依赖播放地址解析**：弹幕 XML 只依赖分 P 的 cid，不受播放权限约束。此前该模式仍会先请求 playurl，遇到"大会员专享"的付费番剧（`limit_play_reason=PAY`）时整个分 P 连带弹幕一起失败，并打印与弹幕无关的视频源/音频源信息。现在在解析播放地址之前就直接下载弹幕，会员番剧无需大会员即可取到弹幕，也不再输出轨道信息。
+
 ## [1.7.12] - 2026-12-09
 
 ### 修复

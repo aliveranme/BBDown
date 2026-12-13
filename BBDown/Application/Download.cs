@@ -181,6 +181,17 @@ internal partial class Program
             CancellationToken = cancellationToken,
         };
 
+    /// <summary>按当前任务选项组装分P下载配置（解析后下载与 danmaku-only 早退共用）。</summary>
+    private static BBDownDownloadUtil.DownloadConfig BuildDownloadConfig(PageDownloadRequest request)
+        => new()
+        {
+            UseAria2c = request.Job.Options.UseAria2c,
+            Aria2cArgs = request.Job.Options.Aria2cArgs,
+            ForceHttp = request.Job.Options.ForceHttp,
+            MultiThread = request.Job.Options.MultiThread,
+            RelatedTask = request.Job.RelatedTask,
+        };
+
     /// <summary>
     /// 无可用轨道（既非 DASH 也非 FLV）时的失败诊断（I1 拆解：原 <c>DownloadPageAsync</c> 分支内联块）。
     /// 始终返回 false，供调用方直接作为分P结果——解析失败不能报告假成功。
@@ -252,6 +263,21 @@ internal partial class Program
                         request.Page, request.Job.Options, title, pic, request.SavePathFormat, pagesCount, pubTime, request.Job.ApiType, request.Job.RelatedTask, cancellationToken);
                     subtitleInfo = pageAssets.SubtitleInfo;
                     if (pageAssets.EarlyResult.HasValue) return pageAssets.EarlyResult.Value;
+
+                    // --danmaku-only 只需 cid，弹幕 XML 不受播放权限约束（会员番剧无需大会员）：
+                    // 在解析播放地址之前就取弹幕。否则 playurl 因大会员限制失败、退而抓取的网页源码
+                    // 也取不到播放信息时，本分P会连带整集弹幕一起失败，还会打印与弹幕无关的轨道信息。
+                    // --only-show-info 仍以展示流信息为准（原行为：只解析、不产出弹幕）。
+                    if (request.Job.Options.DanmakuOnly && !request.Job.Options.OnlyShowInfo)
+                    {
+                        var danmakuSavePath = PathUtil.ResolveWorkPath(FormatSavePath(
+                            request.SavePathFormat, title, null, null,
+                            request.Page, pagesCount, request.Job.ApiType, pubTime));
+                        return await DownloadDanmakuAsync(
+                            danmakuSavePath, request.Page, request.Job.Options, BuildDownloadConfig(request),
+                            request.Job.DownloadDanmakuFormats, request.Job.RelatedTask, cancellationToken) ?? false;
+                    }
+
                     //调用解析（默认携带 drm_tech_type=2；响应里的 is_drm 就是"是否 DRM"的判定来源，
                     // 取到 DRM 流后由下方 DownloadPageExecutor 自动走取钥解密，无需用户显式开关）
                     ParsedResult parsedResult = await ExtractPageTracksAsync(selectedFlvQuality ?? "0");
@@ -285,14 +311,7 @@ internal partial class Program
 
                     await WriteDebugParseResponseAsync(parsedResult, cancellationToken);
 
-                    var downloadConfig = new BBDownDownloadUtil.DownloadConfig()
-                    {
-                        UseAria2c = request.Job.Options.UseAria2c,
-                        Aria2cArgs = request.Job.Options.Aria2cArgs,
-                        ForceHttp = request.Job.Options.ForceHttp,
-                        MultiThread = request.Job.Options.MultiThread,
-                        RelatedTask = request.Job.RelatedTask,
-                    };
+                    var downloadConfig = BuildDownloadConfig(request);
 
                     var executionContext = BuildPageExecutionContext(
                         request, parsedResult, subtitleInfo, audioMaterial, downloadConfig,
