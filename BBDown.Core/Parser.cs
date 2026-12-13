@@ -944,22 +944,25 @@ public static partial class Parser
             return;
 
         // play_detail 的语义文案只有一份：控制台提示与异常消息共用，避免两处漂移。
-        string? scopeHint = !hasReason ? scope switch
+        // 注意不受 hasReason 影响：线上实测 limit_play_reason=PAY 与 play_detail=PLAY_PREVIEW
+        // 同时出现，只按 reason 判断会让试看提示整段丢失。
+        string? scopeHint = scope switch
         {
             PlayScope.Preview =>
                 "当前番剧/视频仅提供试看片段，接口不返回完整内容：请登录（Cookie / --use-tv-api 等凭据）并在需要时开通大会员",
             PlayScope.None =>
                 "当前番剧/视频对当前账号完全不可播放：可能未登录、非大会员，或该内容已下架/受地区限制",
             _ => null
-        } : null;
+        };
 
+        // limit_play_reason 的短码写法（PAY / AREA / VIP）与 _LIMIT 后缀等价，都出现过。
         var message = reason switch
         {
-            "AREA_LIMIT" => "当前番剧/视频存在区域限制，接口返回不可播放",
-            "PAY_LIMIT" => "当前番剧/视频存在付费限制，接口返回不可播放",
-            "VIP_LIMIT" => "当前番剧/视频需要大会员权限，接口返回不可播放",
+            "AREA_LIMIT" or "AREA" => "当前番剧/视频存在区域限制，接口返回不可播放",
+            "PAY_LIMIT" or "PAY" => "当前番剧/视频存在付费限制，接口返回不可播放",
+            "VIP_LIMIT" or "VIP" => "当前番剧/视频需要大会员权限，接口返回不可播放",
             "TIME_LOCK" => "当前番剧/视频尚未到可播放时间，接口返回不可播放",
-            _ when scopeHint is not null => scopeHint,
+            _ when !hasReason && scopeHint is not null => scopeHint,
             _ => "当前番剧/视频存在播放限制，接口返回不可播放"
         };
 
