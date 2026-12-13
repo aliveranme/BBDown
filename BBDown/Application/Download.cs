@@ -186,7 +186,7 @@ internal partial class Program
         PageDownloadRequest request, string title, DanmakuDownloader download, CancellationToken token)
     {
         var job = request.Job;
-        if (!job.Options.DanmakuOnly || job.Options.OnlyShowInfo) return null;
+        if (!job.Options.IsDanmakuOnly || job.Options.OnlyShowInfo) return null;
 
         var path = FormatSavePath(request.SavePathFormat, title, null, null, request.Page,
             job.VideoInfo.PagesInfo.Count, job.ApiType, job.VideoInfo.PubTime);

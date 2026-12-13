@@ -55,15 +55,88 @@ public class DanmakuOnlyTests
     }
 
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, true)]
-    public async Task NormalOrInfoOnly_ContinuesToStreamParsing(bool danmakuOnly, bool infoOnly)
+    [InlineData(false, false, false)]
+    [InlineData(true, false, true)]
+    [InlineData(false, true, true)]
+    public async Task NormalOrInfoOnly_ContinuesToStreamParsing(bool danmakuOnly, bool full, bool infoOnly)
     {
         var request = CreateRequest(Program.SinglePageDefaultSavePath);
         request.Job.Options.DanmakuOnly = danmakuOnly;
+        request.Job.Options.DanmakuOnlyFull = full;
         request.Job.Options.OnlyShowInfo = infoOnly;
         var result = await Program.TryDownloadDanmakuOnlyAsync(request, "series",
             (_, _, _, _, _, _, _) => throw new InvalidOperationException(), CancellationToken.None);
         Assert.Null(result);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FullMode_UsesNestedPathAndPreservesXmlWhenFiltered(bool alsoSample)
+    {
+        var dir = Directory.CreateTempSubdirectory("bbdown-full-");
+        Config.ApplyToCurrentAsyncFlow(Config.Current with { WorkDir = dir.FullName });
+        var request = CreateRequest("<videoTitle>/<cid>");
+        var options = request.Job.Options;
+        options.DanmakuOnly = alsoSample;
+        options.DanmakuOnlyFull = true;
+        options.DanmakuFilter = "隐藏";
+        var task = new DownloadTask("1", "input", 0);
+        DanmakuUtil.DanmakuItem[] items =
+        [
+            new(["1", "1", "25", "16777215", "1", "0", "abc", "1"], "保留<&>"),
+            new(["2", "1", "25", "16777215", "1", "0", "def", "2"], "隐藏"),
+        ];
+        try
+        {
+            var result = await Program.TryDownloadDanmakuOnlyAsync(request, "series",
+                async (path, _, opts, _, _, _, token) => await Program.SaveDanmakuOutputsAsync(
+                    path, items, opts, BBDownDanmakuFormatInfo.DefaultFormats, task, token), CancellationToken.None);
+
+            Assert.True(result);
+            var xml = Path.Combine(dir.FullName, "series", "102.xml");
+            var ass = Path.ChangeExtension(xml, ".ass");
+            Assert.Equal(2, task.SavePaths.Count);
+            var back = DanmakuUtil.ParseXml(xml)!;
+            Assert.Equal(2, back.Length);
+            Assert.Equal("保留<&>", back[0].Content);
+            var text = await File.ReadAllTextAsync(ass);
+            Assert.Contains("保留<&>", text);
+            Assert.DoesNotContain("隐藏", text);
+        }
+        finally
+        {
+            dir.Delete(true);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task FullMode_NoNewOutputPreservesOldFilesAndDoesNotReportSuccess(bool empty)
+    {
+        var dir = Directory.CreateTempSubdirectory("bbdown-existing-");
+        var xml = Path.Combine(dir.FullName, "test.xml");
+        var ass = Path.ChangeExtension(xml, ".ass");
+        var task = new DownloadTask("1", "input", 0);
+        var options = new MyOption { DanmakuOnlyFull = true, DanmakuFilterUser = "abc" };
+        try
+        {
+            await File.WriteAllTextAsync(xml, "old xml");
+            await File.WriteAllTextAsync(ass, "old ass");
+            DanmakuUtil.DanmakuItem[] items = empty ? [] :
+                [new(["1", "1", "25", "16777215", "1", "0", "abc", "1"], "用户弹幕")];
+            var produced = await Program.SaveDanmakuOutputsAsync(Path.ChangeExtension(xml, ".mp4"), items, options,
+                empty ? BBDownDanmakuFormatInfo.DefaultFormats : [BBDownDanmakuFormat.Ass], task, CancellationToken.None);
+
+            Assert.False(produced);
+            Assert.Empty(task.SavePaths);
+            Assert.Equal("old xml", await File.ReadAllTextAsync(xml));
+            Assert.Equal("old ass", await File.ReadAllTextAsync(ass));
+        }
+        finally
+        {
+            dir.Delete(true);
+        }
     }
 }

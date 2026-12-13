@@ -75,7 +75,8 @@ BBDown --help
 | `-I` | `--only-show-info` | 仅解析而不下载 |
 | `-i` | `--interactive` | 交互式选择清晰度和轨道，下载重试沿用所选项 |
 | `-d` | `--download-danmaku` | 下载弹幕 |
-| | `--danmaku-only` | 仅下载弹幕，跳过音视频流解析。与 `--only-show-info` 同用时只展示流信息 |
+| | `--danmaku-only` | 仅下载采样弹幕，跳过音视频流解析 |
+| | `--danmaku-only-full` | 仅下载分段接口返回的弹幕，跳过音视频流解析 |
 | `-e` | `--encoding-priority` | 编码优先级（如 `hevc,av1,avc`） |
 | `-q` | `--dfn-priority` | 画质优先级 |
 | `-p` | `--select-page` | 选择分 P（如 `-p 1,3,5-10`） |
@@ -317,7 +318,9 @@ BBDown -a --access-token "******" "https://www.bilibili.com/video/BV1qt4y1X7TW"
 
 配置文件中的下载 URL 可以放在选项前或后；命令行显式提供的 URL 和选项优先。
 
-> **弹幕说明**：`--download-danmaku-formats` 目前仅支持 `xml` 与 `ass` 两种格式（默认可写 `xml,ass`；B 站原生 protobuf 弹幕尚未实现）。`--danmaku-filter` / `--danmaku-filter-user` 仅在生成 ASS 弹幕时过滤关键词 / 发送者，XML 弹幕始终保留原始全量（XML 作存档、ASS 作过滤展示）。
+> **弹幕下载**　`-d` 和 `--danmaku-only` 使用采样 XML 接口。想获取更多弹幕，可用 `BBDown av170001 -p 1 --danmaku-only-full` 逐段拉取播放器接口返回的弹幕。两个仅弹幕选项同时指定时使用分段接口。与 `--only-show-info` 同用时只展示流信息。
+>
+> 默认保存 XML 和 ASS，可用 `--download-danmaku-formats xml` 或 `ass` 只选一种。`--danmaku-filter` 和 `--danmaku-filter-user` 只过滤 ASS，XML 保留接口返回的原始弹幕内容。详见[分段下载的范围和限制](docs/wiki/Danmaku-and-Comments.md)。
 
 ### 自定义输出文件名格式
 
