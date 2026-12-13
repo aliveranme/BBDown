@@ -128,14 +128,12 @@ internal partial class Program
         CancellationToken cancellationToken)
     {
         var danmakuXmlPath = Path.ChangeExtension(savePath, ".xml");
-        var danmakuAssPath = Path.ChangeExtension(savePath, ".ass");
         DanmakuUtil.DanmakuItem[]? danmakus;
         if (options.DanmakuOnlyFull)
         {
             Logger.Log("正在下载完整弹幕(分段接口)...");
             danmakus = await DanmakuFetcher.FetchFullAsync(page.aid, page.cid, page.dur, cancellationToken);
-            if (downloadDanmakuFormats.Contains(BBDownDanmakuFormat.Xml) && danmakus.Length > 0)
-                await DanmakuUtil.SaveAsXmlAsync(danmakus, danmakuXmlPath);
+            Logger.Log($"分段接口返回 {danmakus.Length} 条弹幕");
         }
         else
         {
@@ -145,49 +143,9 @@ internal partial class Program
             danmakus = DanmakuUtil.ParseXml(danmakuXmlPath);
         }
 
-        if (danmakus == null)
-        {
-            Logger.Log("弹幕Xml解析失败, 删除Xml...");
-            try { File.Delete(danmakuXmlPath); } catch (Exception ex) when (ExceptionPolicies.IsBestEffortFailure(ex)) { }
-        }
-        else if (danmakus.Length == 0)
-        {
-            Logger.Log("当前视频没有弹幕, 删除Xml...");
-            try { File.Delete(danmakuXmlPath); } catch (Exception ex) when (ExceptionPolicies.IsBestEffortFailure(ex)) { }
-        }
-        else if (downloadDanmakuFormats.Contains(BBDownDanmakuFormat.Ass))
-        {
-            var filtered = DanmakuUtil.Filter(danmakus, options.DanmakuFilter, options.DanmakuFilterUser);
-            if (filtered.Length == 0)
-            {
-                Logger.Log("过滤后没有剩余弹幕, 跳过Ass保存");
-            }
-            else
-            {
-                Logger.Log($"正在保存弹幕Ass文件{(filtered.Length < danmakus.Length ? $"(过滤掉 {danmakus.Length - filtered.Length} 条)" : "")}...");
-                await DanmakuUtil.SaveAsAssAsync(filtered, danmakuAssPath);
-            }
-        }
-
-        // delete xml if possible
-        if (!downloadDanmakuFormats.Contains(BBDownDanmakuFormat.Xml) && File.Exists(danmakuXmlPath))
-        {
-            try { File.Delete(danmakuXmlPath); } catch (Exception ex) when (ExceptionPolicies.IsBestEffortFailure(ex)) { }
-        }
-
+        var danmakuProduced = await SaveDanmakuOutputsAsync(
+            savePath, danmakus, options, downloadDanmakuFormats, relatedTask, cancellationToken);
         if (!options.IsDanmakuOnly) return null;
-
-        bool danmakuProduced = false;
-        if (downloadDanmakuFormats.Contains(BBDownDanmakuFormat.Xml) && File.Exists(danmakuXmlPath))
-        {
-            relatedTask?.AddSavePath(danmakuXmlPath);
-            danmakuProduced = true;
-        }
-        if (downloadDanmakuFormats.Contains(BBDownDanmakuFormat.Ass) && File.Exists(danmakuAssPath))
-        {
-            relatedTask?.AddSavePath(danmakuAssPath);
-            danmakuProduced = true;
-        }
 
         // aid 目录按稿件共享，仅清理空目录，保留中断的可续传分片和并发任务产物。
         var aidDir = PathUtil.ResolveWorkPath(page.aid);
@@ -201,6 +159,72 @@ internal partial class Program
 
         return true;
     }
+
+    internal static async Task<bool> SaveDanmakuOutputsAsync(
+        string savePath, DanmakuUtil.DanmakuItem[]? items, MyOption options,
+        BBDownDanmakuFormat[] formats, DownloadTask? relatedTask, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var xmlPath = Path.ChangeExtension(savePath, ".xml");
+        bool keepXml = formats.Contains(BBDownDanmakuFormat.Xml);
+        // 只有采样模式下载了原始 XML。分段模式不能清理其他任务或上次运行留下的 XML。
+        if (!options.DanmakuOnlyFull && (!keepXml || items is not { Length: > 0 }))
+        {
+            try { File.Delete(xmlPath); } catch (Exception ex) when (ExceptionPolicies.IsBestEffortFailure(ex)) { }
+        }
+        if (items is not { Length: > 0 })
+        {
+            Logger.Log(items is null ? "弹幕 XML 解析失败" : "当前视频没有弹幕");
+            return false;
+        }
+
+        bool produced = false;
+        if (keepXml)
+        {
+            if (options.DanmakuOnlyFull)
+                await WriteDanmakuFileAsync(xmlPath, path => DanmakuUtil.SaveAsXmlAsync(items, path, token), token);
+            if (File.Exists(xmlPath))
+            {
+                if (options.IsDanmakuOnly) relatedTask?.AddSavePath(xmlPath);
+                produced = true;
+            }
+        }
+
+        if (formats.Contains(BBDownDanmakuFormat.Ass))
+        {
+            var filtered = DanmakuUtil.Filter(items, options.DanmakuFilter, options.DanmakuFilterUser);
+            if (filtered.Length == 0)
+            {
+                Logger.Log("过滤后没有剩余弹幕, 跳过Ass保存");
+                return produced;
+            }
+            var assPath = Path.ChangeExtension(savePath, ".ass");
+            Logger.Log($"正在保存弹幕Ass文件{(filtered.Length < items.Length ? $"(过滤掉 {items.Length - filtered.Length} 条)" : "")}...");
+            await WriteDanmakuFileAsync(assPath, path => DanmakuUtil.SaveAsAssAsync(filtered, path, token), token);
+            if (options.IsDanmakuOnly) relatedTask?.AddSavePath(assPath);
+            produced = true;
+        }
+        return produced;
+    }
+
+    // 同目录临时文件写完再替换，避免取消或转换失败时截断已有文件。
+    private static Task WriteDanmakuFileAsync(string path, Func<string, Task> write, CancellationToken token)
+        => BBDownDownloadUtil.RunWithPathLockAsync(path, async () =>
+        {
+            var directory = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+            var temp = Path.Combine(directory ?? "", $".{Guid.NewGuid():N}.tmp");
+            try
+            {
+                await write(temp);
+                token.ThrowIfCancellationRequested();
+                File.Move(temp, path, overwrite: true);
+            }
+            finally
+            {
+                try { File.Delete(temp); } catch (Exception ex) when (ExceptionPolicies.IsBestEffortFailure(ex)) { }
+            }
+        }, token);
 
     /// <summary>执行仅下载封面的早退路径，并记录实际产物。</summary>
     private static async Task<bool> DownloadCoverOnlyAsync(

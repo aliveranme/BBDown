@@ -92,31 +92,54 @@ public static class DanmakuUtil
     /// 按 B 站弹幕 XML 格式写出。完整模式的数据来自分段接口而非采样版 XML，
     /// 但用户显式请求 <c>--download-danmaku-formats xml</c> 时产物必须存在，故由内存回写同构文件。
     /// </summary>
-    public static async Task SaveAsXmlAsync(DanmakuItem[] danmakus, string outputPath)
+    public static async Task SaveAsXmlAsync(DanmakuItem[] danmakus, string outputPath, CancellationToken token = default)
     {
         var settings = new XmlWriterSettings { Async = true, Indent = true, Encoding = new UTF8Encoding(false) };
+        token.ThrowIfCancellationRequested();
         await using var stream = File.Create(outputPath);
         await using var writer = XmlWriter.Create(stream, settings);
         await writer.WriteStartDocumentAsync();
         await writer.WriteStartElementAsync(null, "i", null);
         foreach (var danmaku in danmakus)
         {
+            token.ThrowIfCancellationRequested();
             await writer.WriteStartElementAsync(null, "d", null);
-            await writer.WriteAttributeStringAsync(null, "p", null, danmaku.P);
-            await writer.WriteStringAsync(danmaku.Content);
+            await writer.WriteAttributeStringAsync(null, "p", null, XmlText(danmaku.P));
+            await writer.WriteStringAsync(XmlText(danmaku.Content));
             await writer.WriteEndElementAsync();
         }
         await writer.WriteEndElementAsync();
         await writer.WriteEndDocumentAsync();
     }
 
+    // protobuf 文本可能含 XML 1.0 不允许的控制字符，不能让一条弹幕破坏整个文件。
+    private static string XmlText(string value)
+    {
+        char[]? cleaned = null;
+        for (int i = 0; i < value.Length; i++)
+        {
+            if (XmlConvert.IsXmlChar(value[i])) continue;
+            if (char.IsSurrogatePair(value, i))
+            {
+                i++;
+                continue;
+            }
+            cleaned ??= value.ToCharArray();
+            cleaned[i] = '\uFFFD';
+        }
+        return cleaned is null ? value : new string(cleaned);
+    }
+
+    public static Task SaveAsAssAsync(DanmakuItem[] danmakus, string outputPath)
+        => SaveAsAssAsync(danmakus, outputPath, CancellationToken.None);
+
     /// <summary>
     /// 保存为ASS字幕文件
     /// </summary>
     /// <param name="danmakus">弹幕</param>
     /// <param name="outputPath">保存路径</param>
-    /// <returns></returns>
-    public static async Task SaveAsAssAsync(DanmakuItem[] danmakus, string outputPath)
+    /// <param name="token">任务取消令牌</param>
+    public static async Task SaveAsAssAsync(DanmakuItem[] danmakus, string outputPath, CancellationToken token)
     {
         var sb = new StringBuilder();
         // ASS字幕文件头
@@ -140,6 +163,7 @@ public static class DanmakuUtil
         Array.Sort(danmakus, comparer);
         foreach (DanmakuItem danmaku in danmakus)
         {
+            token.ThrowIfCancellationRequested();
             if (string.IsNullOrEmpty(danmaku.StartTime) || string.IsNullOrEmpty(danmaku.EndTime)) continue;
             int height = controller.UpdatePosition(danmaku.DanmakuMode, danmaku.Second, danmaku.Content.Length);
             if (height == -1) continue;
@@ -161,7 +185,7 @@ public static class DanmakuUtil
             sb.AppendLine($"Dialogue: 2,{danmaku.StartTime},{danmaku.EndTime},BBDOWN_Style,,0000,0000,0000,,{{{effect}}}{EscapeAssText(danmaku.Content)}");
         }
 
-        await File.WriteAllTextAsync(outputPath, sb.ToString(), Encoding.UTF8);
+        await File.WriteAllTextAsync(outputPath, sb.ToString(), Encoding.UTF8, token);
     }
 
     /// <summary>

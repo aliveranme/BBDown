@@ -2,6 +2,12 @@
 
 本文件遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 规范，版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [Unreleased]
+
+### 新增
+
+- 新增 `--danmaku-only-full`，按分 P 时长逐段获取播放器弹幕，合并保存为 XML 或 ASS。支持现有弹幕过滤和文件名模板，默认的 `--danmaku-only` 仍使用采样接口。
+
 ## [1.7.13] - 2026-12-13
 
 ### 修复

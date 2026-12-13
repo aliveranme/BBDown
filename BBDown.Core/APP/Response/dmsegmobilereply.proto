@@ -13,6 +13,7 @@ message DmSegMobileReq {
 }
 
 message DanmakuElem {
+    optional int64 id = 1;
     optional int32 progress = 2;
     optional int32 mode = 3;
     optional int32 fontsize = 4;

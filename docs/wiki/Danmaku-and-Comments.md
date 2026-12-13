@@ -14,9 +14,20 @@
 | :--- | :--- | :--- |
 | `-d, --download-danmaku` | `false` | 开启弹幕下载 |
 | `--download-danmaku-formats` | `xml,ass` | 指定下载的弹幕格式（支持 `xml,ass`） |
-| `--danmaku-only` | `false` | 直接通过 cid 获取弹幕，跳过播放地址解析。与 `--only-show-info` 同用时只展示流信息。轨道占位符（如 `<dfn>`）为空，文件名为空时使用 cid |
+| `--danmaku-only` | `false` | 通过 cid 获取采样弹幕，跳过播放地址解析。与 `--only-show-info` 同用时只展示流信息。轨道占位符（如 `<dfn>`）为空，文件名为空时使用 cid |
+| `--danmaku-only-full` | `false` | 仅下载分段弹幕，跳过音视频流解析。与 `--danmaku-only` 同用时优先使用分段接口 |
 | `--danmaku-filter` | *(无)* | 弹幕关键词黑名单过滤（逗号分隔） |
 | `--danmaku-filter-user` | *(无)* | 弹幕发送者 `midHash` 黑名单过滤（逗号分隔） |
+
+### 1.2 分段下载
+
+```bash
+BBDown av170001 -p 1 --danmaku-only-full --download-danmaku-formats xml
+```
+
+`--danmaku-only-full` 按每段 360 秒请求播放器的 `DmSegMobile` 接口，每批最多同时请求 4 段。已知时长时会拉取所有分段，即使中间有空段。时长未知时，遇到整批空段即停止，最多探测 100 段（10 小时）。弹幕稀疏时可能提前停止。结果取决于接口当前可见的弹幕，无法保证包含所有历史记录。
+
+默认生成 XML 和 ASS。XML 保留拉取到的弹幕，ASS 还会应用过滤和防遮挡规则。仅选择 ASS 时保留原有 XML。没有弹幕或过滤后没有生成任何所选文件时，该分 P 报告失败。两个仅弹幕选项都支持上表的文件名规则，与 `--only-show-info` 同用时均只展示流信息。
 
 ---
 
