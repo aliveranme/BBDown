@@ -14,26 +14,9 @@
 | :--- | :--- | :--- |
 | `-d, --download-danmaku` | `false` | 开启弹幕下载 |
 | `--download-danmaku-formats` | `xml,ass` | 指定下载的弹幕格式（支持 `xml,ass`） |
-| `--danmaku-only` | `false` | 仅下载弹幕，跳过音视频下载与混流（采样版） |
-| `--danmaku-only-full` | `false` | 同上，但用分段接口拉取完整弹幕 |
+| `--danmaku-only` | `false` | 仅下载弹幕，跳过音视频下载与混流 |
 | `--danmaku-filter` | *(无)* | 弹幕关键词黑名单过滤（逗号分隔） |
 | `--danmaku-filter-user` | *(无)* | 弹幕发送者 `midHash` 黑名单过滤（逗号分隔） |
-
-### 1.2 采样版与完整版弹幕
-
-```bash
-# 采样版：comment.bilibili.com/{cid}.xml，只含热门弹幕
-BBDown --danmaku-only <URL>
-
-# 完整版：播放器实际使用的 DmSegMobile 分段接口，按 360 秒一段全部拉齐后合并
-BBDown --danmaku-only-full <URL>
-```
-
-两种模式的产物格式完全一致（`xml` / `ass`），后续过滤、ASS 渲染与 `--download-danmaku-formats` 行为都不变，区别只在数据来源：采样版接口只返回一个子集，完整版逐段请求并把各段弹幕合并后再统一写出。
-
-- 分段数按分 P 时长计算（`ceil(时长 / 360)`），每批 4 段并发；遇到空段即视为已到末尾，不会为越界段空转请求。
-- 分 P 时长未知时（互动视频、国际版番剧）最多回退请求 100 段（10 小时），同样以空段收敛。
-- 同时给出 `--danmaku-only` 与 `--danmaku-only-full` 时以完整版为准（完整版判定优先）。
 
 ---
 

@@ -2,17 +2,6 @@
 
 本文件遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 规范，版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
-## [Unreleased]
-
-### 新功能
-
-- **`--danmaku-only-full`**：改用播放器分段弹幕接口（`DmSegMobile`）拉取完整弹幕。原有的 `--danmaku-only` 走 `comment.bilibili.com/{cid}.xml`，只返回热门弹幕子集；新选项按 `ceil(分P时长 / 360)` 逐段请求、每批 4 段并发合并，产物格式、`--download-danmaku-formats`、`--danmaku-filter` 过滤与 ASS 渲染行为完全复用。分 P 时长未知时最多回退 100 段并以空段收敛。两者同时给出时以完整版为准。
-
-### 工程与验证
-
-- 分段弹幕沿用现有 gRPC 帧收发与传输层（`AppHelper.PackMessage`/`ReadMessage` + `IApiTransport`），未引入新依赖，重试、代理、`--insecure` 与 AOT 面均无变化。
-- 新增回归测试，覆盖分段合并与 `DanmakuElem` → 弹幕 XML `p` 属性映射、空段收敛、时长未知兜底，以及 XML 回写能被采样版解析路径读回同构数据。
-
 ## [1.7.12] - 2026-12-09
 
 ### 修复
